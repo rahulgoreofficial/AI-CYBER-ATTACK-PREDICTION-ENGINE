@@ -187,11 +187,11 @@ def test_sim_api_contract_and_error_handling(live_backend) -> None:
         assert "detail" in malformed.json()
         assert "Traceback" not in malformed.text
 
-        # Bounds checks on /sim/ingest
+        # Bounds checks on /sim/ingest (Schema V2 max 10 records per request)
         too_many = http_req(
             "POST",
             f"{base_url}/sim/ingest",
-            json={"events": [{"src_ip": "10.0.0.1", "dst_id": "CONTRACT-VICTIM-01", "dst_port": 80, "flows": 1}] * 51},
+            json={"events": [{"src_ip": "10.0.0.1", "dst_id": "CONTRACT-VICTIM-01", "dst_port": 80, "flows": 1}] * 11},
         )
         assert too_many.status_code == 422
         assert "detail" in too_many.json()
@@ -210,14 +210,21 @@ def test_sim_api_contract_and_error_handling(live_backend) -> None:
         )
         assert bad_flows.status_code == 422
 
-        # Unknown destination accepted & ignored without false incident
-        unknown_ing = http_req(
+        # Unknown destination accepted & ignored without false incident (<= 10 per request)
+        unknown_ing_1 = http_req(
             "POST",
             f"{base_url}/sim/ingest",
-            json={"events": [{"src_ip": "10.0.0.99", "dst_id": "NON-EXISTENT-HOST", "dst_port": p, "flows": 1} for p in range(1, 20)]},
+            json={"events": [{"src_ip": "10.0.0.99", "dst_id": "NON-EXISTENT-HOST", "dst_port": p, "flows": 1} for p in range(1, 11)]},
         )
-        assert unknown_ing.status_code == 200
-        assert unknown_ing.json() == {"accepted": 19}
+        assert unknown_ing_1.status_code == 200
+        assert unknown_ing_1.json() == {"accepted": 10}
+        unknown_ing_2 = http_req(
+            "POST",
+            f"{base_url}/sim/ingest",
+            json={"events": [{"src_ip": "10.0.0.99", "dst_id": "NON-EXISTENT-HOST", "dst_port": p, "flows": 1} for p in range(11, 20)]},
+        )
+        assert unknown_ing_2.status_code == 200
+        assert unknown_ing_2.json() == {"accepted": 9}
         assert http_req("GET", f"{base_url}/sim/state").json()["incident"] is None
 
         # Valid boundary values trigger PORT_SCAN_PATTERN

@@ -124,7 +124,11 @@ def test_engine_ingest_validation_and_state_contract(engine_env) -> None:
     ).status_code == 422
     assert client.post(
         "/sim/ingest",
-        json={"events": [{"src_ip": "10.99.0.99", "dst_id": "PC-DEMO-01", "dst_port": 80, "flows": 1}] * 51},
+        json={"events": [{"src_ip": "10.99.0.99", "dst_id": "PC-DEMO-01", "dst_port": 80, "flows": 1}] * 10},
+    ).status_code == 200
+    assert client.post(
+        "/sim/ingest",
+        json={"events": [{"src_ip": "10.99.0.99", "dst_id": "PC-DEMO-01", "dst_port": 80, "flows": 1}] * 11},
     ).status_code == 422
 
     # Full /sim/state shape

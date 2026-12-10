@@ -19,7 +19,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 import uvicorn
 
 
@@ -65,15 +65,49 @@ class RegisterRequest(BaseModel):
     ip: str = Field(..., min_length=1, max_length=64)
 
 
+def _reject_campaign_hint(data: Any) -> Any:
+    if isinstance(data, dict):
+        for k in data.keys():
+            if str(k).strip().lower() == "campaign_hint":
+                raise ValueError("campaign_hint is forbidden in telemetry payloads")
+    return data
+
+
+class TcpFlagsIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    syn: int = Field(default=0, ge=0)
+    rst: int = Field(default=0, ge=0)
+    ack: int = Field(default=0, ge=0)
+
+
 class IngestEvent(BaseModel):
+    model_config = ConfigDict(extra="ignore")
     src_ip: str = Field(..., min_length=1, max_length=64)
     dst_id: str = Field(..., min_length=1, max_length=128)
-    dst_port: int = Field(..., ge=0, le=65535)
+    dst_port: int = Field(..., ge=1, le=65535)
     flows: int = Field(..., ge=1, le=500)
+    proto: str | None = Field(default=None, min_length=1, max_length=16)
+    bytes: int | None = Field(default=None, ge=0, le=100_000_000)
+    duration_ms: float | None = Field(default=None, ge=0.0, le=3_600_000.0)
+    tcp_flags: TcpFlagsIn | None = None
+    session_id: str | None = Field(default=None, max_length=128)
+    seq: int | None = Field(default=None, ge=0)
+    origin: Literal["external", "internal"] = "external"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_leakage(cls, data: Any) -> Any:
+        return _reject_campaign_hint(data)
 
 
 class IngestRequest(BaseModel):
-    events: list[IngestEvent] = Field(..., max_length=500)
+    model_config = ConfigDict(extra="ignore")
+    events: list[IngestEvent] = Field(..., max_length=10)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_leakage(cls, data: Any) -> Any:
+        return _reject_campaign_hint(data)
 
 
 class MockEngineState:
@@ -301,6 +335,7 @@ class MockEngineState:
                 devices_out.append(item)
             return {
                 "is_mock": True,
+                "provenance": "lab_generated",
                 "label": "MOCK ENGINE — FOR STANDALONE TESTING ONLY",
                 "devices": devices_out,
                 "incident": dict(self._incident) if self._incident else None,
@@ -336,7 +371,15 @@ app.add_middleware(
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
-    return JSONResponse(status_code=422, content={"detail": str(exc.errors())})
+    safe_errors = [
+        {"loc": list(e.get("loc", ())), "msg": str(e.get("msg", "")), "type": str(e.get("type", "value_error"))}
+        for e in exc.errors()
+    ]
+    detail = "; ".join(
+        f"{'.'.join(str(x) for x in e.get('loc', ()))}: {e.get('msg', '')}" if e.get("loc") else str(e.get("msg", ""))
+        for e in exc.errors()
+    )
+    return JSONResponse(status_code=422, content={"detail": detail or "Validation error", "errors": safe_errors})
 
 
 @app.exception_handler(Exception)

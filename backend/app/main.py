@@ -191,7 +191,19 @@ app.add_middleware(
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
-    return JSONResponse(status_code=422, content={"detail": str(exc.errors())})
+    safe_errors = []
+    parts = []
+    for err in exc.errors():
+        loc = ".".join(str(x) for x in err.get("loc", ()))
+        msg = str(err.get("msg", "validation error"))
+        parts.append(f"{loc}: {msg}" if loc else msg)
+        safe_errors.append({
+            "loc": list(err.get("loc", ())),
+            "msg": msg,
+            "type": str(err.get("type", "value_error")),
+        })
+    detail = "; ".join(parts) if parts else "Validation error"
+    return JSONResponse(status_code=422, content={"detail": detail, "errors": safe_errors})
 
 
 @app.exception_handler(Exception)

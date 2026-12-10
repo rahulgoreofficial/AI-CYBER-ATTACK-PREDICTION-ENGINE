@@ -25,6 +25,7 @@ import threading
 import time
 from typing import Any, Literal
 from urllib.parse import urlsplit
+import uuid
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -1143,6 +1144,7 @@ class AttackerRuntime:
         speed_mult = 2.0 if speed == "slow" else 1.0
         isolated_logged = False
         engine_hint_logged = False
+        run_session_id = f"lab-sess-{uuid.uuid4().hex[:12]}"
 
         ingest_queue: queue.Queue[dict[str, Any] | None] = queue.Queue(maxsize=64)
         ingest_stop = threading.Event()
@@ -1255,12 +1257,22 @@ class AttackerRuntime:
                 tick_http_start = time.monotonic()
                 telem_row: dict[str, Any] | None = None
                 if step["send_ingest"]:
+                    port_val = int(step["port"])
+                    flows_val = int(step["flows"])
+                    is_burst_like = flows_val > 2 or phase_name in ("Enumeration", "Exploitation")
                     ev_payload = {
                         "events": [{
                             "src_ip": self.src_ip,
                             "dst_id": target_id,
-                            "dst_port": int(step["port"]),
-                            "flows": int(step["flows"]),
+                            "dst_port": port_val,
+                            "flows": flows_val,
+                            "proto": "HTTP" if (is_burst_like and port_val in (80, 443, 8000, 8080, 8443)) else "TCP",
+                            "bytes": flows_val * (512 if is_burst_like else 64),
+                            "duration_ms": 42.0 if is_burst_like else 11.5,
+                            "tcp_flags": {"syn": flows_val, "rst": 0, "ack": flows_val if is_burst_like else 0},
+                            "session_id": run_session_id,
+                            "seq": idx + 1,
+                            "origin": "external",
                         }]
                     }
                     telem_row = {

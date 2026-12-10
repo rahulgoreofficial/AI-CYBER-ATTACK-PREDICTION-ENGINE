@@ -177,6 +177,10 @@ export function getSimIncidentsJsonUrl() {
   return `${API_BASE}/sim/export/incidents.json`;
 }
 
+export function getSimDatasetCardUrl() {
+  return `${API_BASE}/sim/dataset-card`;
+}
+
 
 // ══════════════════════════════════════════════════════════════════════════════
 // WEBSOCKET MANAGER — Real-time Network Event Stream

@@ -28,11 +28,11 @@ import sqlite3
 import statistics
 import threading
 import time
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Literal, Optional
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 import requests
 
 from backend.app.services.data_loader import get_data_store
@@ -156,15 +156,52 @@ class RegisterIn(BaseModel):
     ip: Optional[str] = Field(default=None, max_length=64)
 
 
+def _assert_no_campaign_hint(data: Any) -> Any:
+    """Reject any ground-truth / scenario leakage keys before extra fields are ignored."""
+    if isinstance(data, dict):
+        for key in data.keys():
+            if str(key).strip().lower() == "campaign_hint":
+                raise ValueError("campaign_hint is forbidden in telemetry payloads (prevents ground-truth leakage)")
+    return data
+
+
+class TcpFlagsIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    syn: int = Field(default=0, ge=0)
+    rst: int = Field(default=0, ge=0)
+    ack: int = Field(default=0, ge=0)
+
+
 class IngestEvent(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
     src_ip: str = Field(..., min_length=1, max_length=64)
     dst_id: str = Field(..., min_length=1, max_length=128)
     dst_port: int = Field(..., ge=1, le=65535)
     flows: int = Field(default=1, ge=1, le=500)
+    proto: Optional[str] = Field(default=None, min_length=1, max_length=16)
+    bytes: Optional[int] = Field(default=None, ge=0, le=100_000_000)
+    duration_ms: Optional[float] = Field(default=None, ge=0.0, le=3_600_000.0)
+    tcp_flags: Optional[TcpFlagsIn] = None
+    session_id: Optional[str] = Field(default=None, max_length=128)
+    seq: Optional[int] = Field(default=None, ge=0)
+    origin: Literal["external", "internal"] = "external"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_leakage(cls, data: Any) -> Any:
+        return _assert_no_campaign_hint(data)
 
 
 class IngestIn(BaseModel):
-    events: list[IngestEvent] = Field(..., max_length=50)
+    model_config = ConfigDict(extra="ignore")
+
+    events: list[IngestEvent] = Field(..., max_length=10)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _reject_leakage(cls, data: Any) -> Any:
+        return _assert_no_campaign_hint(data)
 
 
 class ConfigIn(BaseModel):
@@ -236,6 +273,7 @@ class SimBridge:
         life_cfg = lab_cfg.get("lifecycle") or {}
         fc_cfg = lab_cfg.get("forecast") or {}
         eng_cfg = lab_cfg.get("engine") or {}
+        rate_cfg = lab_cfg.get("rate_caps") or {}
 
         self.config: dict[str, Any] = {
             "window_s": float(det_cfg.get("window_s", 10.0)),
@@ -246,6 +284,7 @@ class SimBridge:
             "multi_stage_window_s": float(det_cfg.get("multi_stage_window_s", 60.0)),
             "stale_after_s": float(life_cfg.get("stale_after_s", 10.0)),
             "quiet_close_s": float(life_cfg.get("quiet_close_s", 60.0)),
+            "max_records_per_request": int(rate_cfg.get("max_records_per_request", 10)),
             "reachback_interval_s": 10.0,
             "mode": str(fc_cfg.get("default_mode", "markov")),
             "auto_isolate": bool(fc_cfg.get("auto_isolate", False)),
@@ -337,10 +376,29 @@ class SimBridge:
         for e in self._static_edges:
             self._edge_weights[frozenset([e["source"], e["target"]])] = float(e.get("weight", self._default_edge_weight))
 
+    @staticmethod
+    def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+        rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+        return {str(r[1]) for r in rows}
+
     def _init_db(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         with sqlite3.connect(str(self._db_path), timeout=5.0) as conn:
             conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS schema_migrations (
+                    version INTEGER PRIMARY KEY,
+                    applied_at REAL NOT NULL,
+                    name TEXT NOT NULL
+                )
+                """
+            )
+            applied = {
+                int(r[0])
+                for r in conn.execute("SELECT version FROM schema_migrations").fetchall()
+            }
+
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS audit_log (
@@ -371,6 +429,23 @@ class SimBridge:
                 )
                 """
             )
+            if 1 not in applied:
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (version, applied_at, name) VALUES (?, ?, ?)",
+                    (1, time.time(), "v1_core_audit_and_incidents"),
+                )
+
+            if "provenance" not in self._table_columns(conn, "audit_log"):
+                conn.execute("ALTER TABLE audit_log ADD COLUMN provenance TEXT NOT NULL DEFAULT 'lab_generated'")
+            if "provenance" not in self._table_columns(conn, "incident_history"):
+                conn.execute("ALTER TABLE incident_history ADD COLUMN provenance TEXT NOT NULL DEFAULT 'lab_generated'")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_audit_log_ts ON audit_log(ts)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_incident_history_closed_ts ON incident_history(closed_ts)")
+            if 2 not in applied:
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (version, applied_at, name) VALUES (?, ?, ?)",
+                    (2, time.time(), "v2_provenance_and_indexes"),
+                )
             conn.commit()
 
     def _load_persisted_state(self) -> None:
@@ -400,7 +475,10 @@ class SimBridge:
                 self._history = []
                 for r in reversed(hist_rows):
                     try:
-                        self._history.append(json.loads(r["incident_json"]))
+                        item = json.loads(r["incident_json"])
+                        if isinstance(item, dict):
+                            item.setdefault("provenance", "lab_generated")
+                            self._history.append(item)
                     except Exception:
                         pass
         except Exception as exc:
@@ -410,8 +488,8 @@ class SimBridge:
         try:
             with sqlite3.connect(str(self._db_path), timeout=5.0) as conn:
                 conn.execute(
-                    "INSERT INTO audit_log (ts, actor, action, target, result, detail) VALUES (?, ?, ?, ?, ?, ?)",
-                    (ts, actor, action, target, result, detail),
+                    "INSERT INTO audit_log (ts, actor, action, target, result, detail, provenance) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (ts, actor, action, target, result, detail, "lab_generated"),
                 )
                 conn.commit()
         except Exception as exc:
@@ -419,27 +497,30 @@ class SimBridge:
 
     def _persist_incident(self, inc: dict[str, Any]) -> None:
         try:
+            inc_copy = dict(inc)
+            inc_copy.setdefault("provenance", "lab_generated")
             with sqlite3.connect(str(self._db_path), timeout=5.0) as conn:
                 conn.execute(
                     """
                     INSERT OR REPLACE INTO incident_history (
                         id, first_event_ts, alert_ts, forecast_ts, containment_ts,
                         verified_ts, closed_ts, detection_latency_s,
-                        forecast_latency_s, time_to_contain_s, incident_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        forecast_latency_s, time_to_contain_s, incident_json, provenance
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        inc["id"],
-                        inc.get("first_event_ts"),
-                        inc.get("alert_ts"),
-                        inc.get("forecast_ts"),
-                        inc.get("containment_ts"),
-                        inc.get("verified_ts"),
-                        inc.get("closed_ts"),
-                        inc.get("detection_latency_s"),
-                        inc.get("forecast_latency_s"),
-                        inc.get("time_to_contain_s"),
-                        json.dumps(inc),
+                        inc_copy["id"],
+                        inc_copy.get("first_event_ts"),
+                        inc_copy.get("alert_ts"),
+                        inc_copy.get("forecast_ts"),
+                        inc_copy.get("containment_ts"),
+                        inc_copy.get("verified_ts"),
+                        inc_copy.get("closed_ts"),
+                        inc_copy.get("detection_latency_s"),
+                        inc_copy.get("forecast_latency_s"),
+                        inc_copy.get("time_to_contain_s"),
+                        json.dumps(inc_copy),
+                        str(inc_copy.get("provenance") or "lab_generated"),
                     ),
                 )
                 conn.commit()
@@ -1160,13 +1241,26 @@ class SimBridge:
             self._last_telemetry_wall = now_wall
             touched: set[tuple[str, str]] = set()
             for ev in req.events:
-                rec = {
+                rec: dict[str, Any] = {
                     "ts": now_wall,
                     "src_ip": ev.src_ip,
                     "dst_id": ev.dst_id,
                     "dst_port": ev.dst_port,
                     "flows": ev.flows,
+                    "origin": ev.origin,
                 }
+                if ev.proto is not None:
+                    rec["proto"] = ev.proto.upper()
+                if ev.bytes is not None:
+                    rec["bytes"] = ev.bytes
+                if ev.duration_ms is not None:
+                    rec["duration_ms"] = round(float(ev.duration_ms), 3)
+                if ev.tcp_flags is not None:
+                    rec["tcp_flags"] = ev.tcp_flags.model_dump()
+                if ev.session_id is not None:
+                    rec["session_id"] = ev.session_id
+                if ev.seq is not None:
+                    rec["seq"] = ev.seq
                 self._telemetry_recent.append(rec)
                 if len(self._telemetry_recent) > 100:
                     self._telemetry_recent = self._telemetry_recent[-100:]
@@ -1435,7 +1529,9 @@ class SimBridge:
     def _public_incident_locked(self, inc: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
         if not inc:
             return None
-        return {k: v for k, v in inc.items() if k != "last_activity_mono"}
+        out = {k: v for k, v in inc.items() if k != "last_activity_mono"}
+        out.setdefault("provenance", "lab_generated")
+        return out
 
     def _build_edges_locked(self) -> list[dict[str, Any]]:
         edges: list[dict[str, Any]] = [dict(e) for e in self._static_edges]
@@ -1558,6 +1654,7 @@ class SimBridge:
             "engine_lan_ips": list(self._lan_ips),
             "engine_port": self._engine_port,
             "reachability_warnings": reach_warnings,
+            "provenance": "lab_generated",
             "source_label": "Source: synthetic lab telemetry",
         }
 
@@ -1887,7 +1984,7 @@ class SimBridge:
             rows = list(self._audit)
         buf = io.StringIO()
         writer = csv.writer(buf)
-        writer.writerow(["ts", "actor", "action", "target", "result", "detail"])
+        writer.writerow(["ts", "actor", "action", "target", "result", "detail", "provenance"])
         for r in rows:
             writer.writerow([
                 r.get("ts", ""),
@@ -1896,6 +1993,7 @@ class SimBridge:
                 r.get("target", ""),
                 r.get("result", ""),
                 r.get("detail", ""),
+                r.get("provenance", "lab_generated"),
             ])
         return buf.getvalue()
 
@@ -1904,7 +2002,10 @@ class SimBridge:
             out = [self._public_incident_locked(h) for h in self._history]
             if self._incident:
                 out.append(self._public_incident_locked(self._incident))
-            return [x for x in out if x is not None]
+            result = [x for x in out if x is not None]
+            for item in result:
+                item.setdefault("provenance", "lab_generated")
+            return result
 
 
 _sim_bridge: Optional[SimBridge] = None

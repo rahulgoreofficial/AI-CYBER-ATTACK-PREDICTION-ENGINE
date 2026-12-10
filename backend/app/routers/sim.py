@@ -6,8 +6,9 @@ Mounts the live 3-device simulation engine contract on the main FastAPI backend.
 
 from __future__ import annotations
 
+from pathlib import Path as FsPath
 from fastapi import APIRouter, Path
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
 from backend.app.services.sim_bridge import (
     ConfigIn,
@@ -102,4 +103,20 @@ def sim_export_incidents_json() -> JSONResponse:
     return JSONResponse(
         content=get_sim_bridge().export_incidents_json(),
         headers={"Content-Disposition": "attachment; filename=sim_incidents.json"},
+    )
+
+
+@router.get("/dataset-card")
+def sim_dataset_card() -> PlainTextResponse:
+    """Serve the repository dataset card (docs/DATASET_CARD.md) for offline About-this-data links."""
+    card_path = FsPath(__file__).resolve().parent.parent.parent.parent / "docs" / "DATASET_CARD.md"
+    if card_path.exists():
+        return PlainTextResponse(content=card_path.read_text(encoding="utf-8"), media_type="text/markdown")
+    return PlainTextResponse(
+        content=(
+            "# CyberShield AI — Synthetic Lab Telemetry Provenance\n\n"
+            "Provenance: lab_generated\n"
+            "Documentation: docs/TELEMETRY_SCHEMA_V2.md (full dataset card generated in docs/DATASET_CARD.md).\n"
+        ),
+        media_type="text/markdown",
     )
