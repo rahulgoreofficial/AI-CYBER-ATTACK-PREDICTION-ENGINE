@@ -367,6 +367,65 @@
       color: #ffe2a8;
       background: rgba(255, 176, 32, 0.1);
     }
+    .roster-card.disabled-card {
+      opacity: 0.52;
+      cursor: not-allowed;
+      border-style: dashed;
+    }
+
+    .mode-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      margin-top: 2px;
+    }
+    .mode-tab {
+      padding: 4px 6px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.72);
+      color: var(--text-dim);
+      font-size: 0.67rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .mode-tab.active {
+      border-color: var(--purple);
+      background: rgba(155, 92, 255, 0.18);
+      color: #fff;
+    }
+    .campaign-box {
+      display: none;
+      flex-direction: column;
+      gap: 5px;
+      padding: 6px 7px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.72);
+    }
+    .campaign-box.visible { display: flex; }
+    .camp-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 5px;
+    }
+    .camp-route-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+      margin-bottom: 6px;
+    }
+    .route-pill {
+      padding: 2px 6px;
+      border-radius: 999px;
+      font-size: 0.63rem;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.8);
+      color: var(--text-dim);
+    }
+    .route-pill.running { border-color: var(--red); color: #ffd4d8; background: rgba(255, 77, 90, 0.16); }
+    .route-pill.done { border-color: var(--green); color: #c9ffe0; background: rgba(46, 204, 113, 0.12); }
+    .route-pill.skipped, .route-pill.offline { border-color: var(--amber); color: #ffe4a8; background: rgba(255, 176, 32, 0.12); }
 
     /* Scenario Cards */
     .scenario-list {
@@ -906,52 +965,121 @@
           <div class="doctor-hint" id="engDocHint"></div>
         </div>
 
-        <div class="label-caps" style="margin-top:2px;">Scenario Selector</div>
-        <div class="scenario-list" id="scenarioCards">
-          <button type="button" class="sc-card selected" data-scenario="recon_scan">
-            <span class="sc-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="9"/><path d="M12 12l5-5"/>
-              </svg>
-            </span>
-            <span class="sc-body">
-              <span class="sc-top">
-                <span class="sc-name">Reconnaissance Scan</span>
-                <span class="sc-dur">~15 s</span>
-              </span>
-              <span class="sc-desc">30-port ordered sweep; triggers PORT_SCAN_PATTERN</span>
-            </span>
-          </button>
+        <div class="mode-tabs" role="tablist" aria-label="Execution Mode">
+          <button type="button" class="mode-tab active" id="tabSingleBtn" role="tab" aria-selected="true">Single Scenario</button>
+          <button type="button" class="mode-tab" id="tabCampaignBtn" role="tab" aria-selected="false">Campaign Script</button>
+        </div>
 
-          <button type="button" class="sc-card" data-scenario="burst">
-            <span class="sc-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
-              </svg>
-            </span>
-            <span class="sc-body">
-              <span class="sc-top">
-                <span class="sc-name">Request Burst</span>
-                <span class="sc-dur">~12 s</span>
+        <div id="singleModePanel">
+          <div class="label-caps" style="margin-top:2px;">Scenario Selector</div>
+          <div class="scenario-list" id="scenarioCards">
+            <button type="button" class="sc-card selected" data-scenario="recon_scan">
+              <span class="sc-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="9"/><path d="M12 12l5-5"/>
+                </svg>
               </span>
-              <span class="sc-desc">12 high-flow HTTP waves (:80); triggers HIGH_RATE_BURST</span>
-            </span>
-          </button>
+              <span class="sc-body">
+                <span class="sc-top">
+                  <span class="sc-name">Reconnaissance Scan</span>
+                  <span class="sc-dur">~15 s</span>
+                </span>
+                <span class="sc-desc">30-port ordered sweep; triggers PORT_SCAN_PATTERN</span>
+              </span>
+            </button>
 
-          <button type="button" class="sc-card" data-scenario="killchain">
-            <span class="sc-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M4 17l6-6 4 4 6-8"/><path d="M14 7h6v6"/>
-              </svg>
-            </span>
-            <span class="sc-body">
-              <span class="sc-top">
-                <span class="sc-name">Full Kill-Chain (cinematic)</span>
-                <span class="sc-dur">~30 s</span>
+            <button type="button" class="sc-card" data-scenario="burst">
+              <span class="sc-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+                </svg>
               </span>
-              <span class="sc-desc">5 staged phases: Recon → Enum → Exploit → Persist → Exfil</span>
-            </span>
-          </button>
+              <span class="sc-body">
+                <span class="sc-top">
+                  <span class="sc-name">Request Burst</span>
+                  <span class="sc-dur">~12 s</span>
+                </span>
+                <span class="sc-desc">12 high-flow HTTP waves (:80); triggers HIGH_RATE_BURST</span>
+              </span>
+            </button>
+
+            <button type="button" class="sc-card" data-scenario="killchain">
+              <span class="sc-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M4 17l6-6 4 4 6-8"/><path d="M14 7h6v6"/>
+                </svg>
+              </span>
+              <span class="sc-body">
+                <span class="sc-top">
+                  <span class="sc-name">Full Kill-Chain (cinematic)</span>
+                  <span class="sc-dur">~30 s</span>
+                </span>
+                <span class="sc-desc">5 staged phases: Recon → Enum → Exploit → Persist → Exfil</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div id="campaignModePanel" class="campaign-box" aria-label="Campaign Script Panel">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="label-caps">Multi-Victim Script (Operator-Only Route)</span>
+            <span class="mono" style="font-size:0.62rem;color:var(--purple);" id="campPoolCount">0 selected</span>
+          </div>
+          <div class="camp-grid">
+            <label class="input-row">
+              <span class="label-caps">Policy</span>
+              <select id="campPolicyInput" class="text-input">
+                <option value="mixture">mixture (softmax)</option>
+                <option value="vuln_greedy">vuln_greedy</option>
+                <option value="proximity_first">proximity_first</option>
+                <option value="crit_seeking">crit_seeking</option>
+                <option value="uniform_random">uniform_random</option>
+                <option value="explicit_list">explicit_list</option>
+              </select>
+            </label>
+            <label class="input-row">
+              <span class="label-caps">Seed</span>
+              <input id="campSeedInput" class="text-input" type="number" value="42" />
+            </label>
+            <label class="input-row">
+              <span class="label-caps">Hops</span>
+              <input id="campHopsInput" class="text-input" type="number" min="1" max="12" value="3" />
+            </label>
+            <label class="input-row">
+              <span class="label-caps">Dwell (s)</span>
+              <input id="campDwellInput" class="text-input" type="number" min="2" max="30" step="0.5" value="5" />
+            </label>
+            <label class="input-row">
+              <span class="label-caps">Tempo</span>
+              <select id="campTempoInput" class="text-input">
+                <option value="normal">normal</option>
+                <option value="slow">slow</option>
+                <option value="aggressive">aggressive (<=2/s)</option>
+              </select>
+            </label>
+            <label class="input-row">
+              <span class="label-caps">Stealth (0-1)</span>
+              <input id="campStealthInput" class="text-input" type="number" min="0" max="1" step="0.1" value="0.35" />
+            </label>
+          </div>
+          <div class="camp-grid">
+            <label class="input-row">
+              <span class="label-caps">On Offline</span>
+              <select id="campOfflineInput" class="text-input">
+                <option value="skip">skip hop</option>
+                <option value="reroute">reroute to peer</option>
+              </select>
+            </label>
+            <label class="input-row">
+              <span class="label-caps">Explicit Order (IDs)</span>
+              <input id="campExplicitInput" class="text-input" type="text" placeholder="PC-A, PC-B, PC-C" />
+            </label>
+          </div>
+          <div style="display:flex;gap:5px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-launch" style="flex:1;padding:5px 8px;font-size:0.74rem;" id="campLaunchBtn">Launch Campaign</button>
+            <button type="button" class="btn" style="padding:5px 8px;font-size:0.72rem;" id="campPauseBtn" disabled>Pause</button>
+            <button type="button" class="btn" style="padding:5px 8px;font-size:0.72rem;" id="campSkipBtn" disabled>Skip</button>
+          </div>
         </div>
 
         <div class="controls-foot">
@@ -987,12 +1115,13 @@
         </div>
       </section>
 
-      <!-- Right: Kill-Chain Tracker -->
+      <!-- Right: Kill-Chain / Campaign Hop Tracker -->
       <aside class="glass panel" aria-label="Kill-chain tracker">
         <div class="panel-head">
-          <span class="label-caps">Kill-Chain Tracker</span>
+          <span class="label-caps">Kill-Chain / Hop Tracker</span>
           <span class="mono label-caps" id="phaseSummaryText">0 / 0</span>
         </div>
+        <div class="camp-route-strip" id="campRouteStrip"></div>
         <div class="stepper" id="killchainStepper"></div>
       </aside>
     </section>
@@ -1139,11 +1268,30 @@
         closeModalBtn: el("closeModalBtn"),
         exportLogBtn: el("exportLogBtn"),
         runAgainBtn: el("runAgainBtn"),
+        tabSingleBtn: el("tabSingleBtn"),
+        tabCampaignBtn: el("tabCampaignBtn"),
+        singleModePanel: el("singleModePanel"),
+        campaignModePanel: el("campaignModePanel"),
+        campPoolCount: el("campPoolCount"),
+        campPolicyInput: el("campPolicyInput"),
+        campSeedInput: el("campSeedInput"),
+        campHopsInput: el("campHopsInput"),
+        campDwellInput: el("campDwellInput"),
+        campTempoInput: el("campTempoInput"),
+        campStealthInput: el("campStealthInput"),
+        campOfflineInput: el("campOfflineInput"),
+        campExplicitInput: el("campExplicitInput"),
+        campLaunchBtn: el("campLaunchBtn"),
+        campPauseBtn: el("campPauseBtn"),
+        campSkipBtn: el("campSkipBtn"),
+        campRouteStrip: el("campRouteStrip"),
       };
 
       const uiState = {
         selectedScenario: "recon_scan",
         selectedSpeed: "normal",
+        execMode: "single",
+        selectedPoolUrls: new Set(),
         soundOn: false,
         audioCtx: null,
         latest: null,
@@ -1477,11 +1625,24 @@
           }
         }
         const selectedUrl = (dom.victimUrlInput.value || "").trim().replace(/\/+$/, "");
+        const selectableItems = list.filter((it) => it.online !== false && it.reachable_from_generator);
+        // Default pool includes all currently selectable endpoints unless user customized
+        for (const it of selectableItems) {
+          if (it.url && uiState.selectedPoolUrls.size === 0) {
+            uiState.selectedPoolUrls.add(it.url);
+          }
+        }
+        if (dom.campPoolCount) {
+          dom.campPoolCount.textContent = `${selectableItems.filter((it) => uiState.selectedPoolUrls.has(it.url) || uiState.selectedPoolUrls.size === 0).length} selectable`;
+        }
 
         for (const item of list) {
+          const isSelectable = item.online !== false && Boolean(item.reachable_from_generator);
           const card = document.createElement("button");
           card.type = "button";
-          card.className = "roster-card" + (selectedUrl === String(item.url || "").replace(/\/+$/, "") ? " selected" : "");
+          const isSel = selectedUrl === String(item.url || "").replace(/\/+$/, "");
+          card.className = "roster-card" + (isSel ? " selected" : "") + (isSelectable ? "" : " disabled-card");
+          card.disabled = !isSelectable;
 
           const top = document.createElement("div");
           top.className = "roster-top";
@@ -1493,7 +1654,7 @@
           const right = document.createElement("span");
           right.className = "mono";
           right.style.cssText = "font-size:0.64rem;color:var(--text-dim);";
-          right.textContent = `${item.ip || "?"} · ${item.mode || "normal"}`;
+          right.textContent = `${item.ip || "?"} · ${isSelectable ? (item.mode || "normal") : "UNAVAILABLE"}`;
 
           top.appendChild(left);
           top.appendChild(right);
@@ -1520,11 +1681,20 @@
 
           card.appendChild(top);
           card.appendChild(reachRow);
-          card.addEventListener("click", () => {
-            dom.victimUrlInput.value = item.url || "";
-            safeSetLS("cybershield_victim_url", dom.victimUrlInput.value.trim());
-            renderRoster(uiState.latest ? uiState.latest.roster : [], uiState.latest ? uiState.latest.roster_error : null);
-          });
+          if (isSelectable) {
+            card.addEventListener("click", () => {
+              dom.victimUrlInput.value = item.url || "";
+              safeSetLS("cybershield_victim_url", dom.victimUrlInput.value.trim());
+              if (item.url) {
+                if (uiState.selectedPoolUrls.has(item.url) && uiState.selectedPoolUrls.size > 1) {
+                  uiState.selectedPoolUrls.delete(item.url);
+                } else {
+                  uiState.selectedPoolUrls.add(item.url);
+                }
+              }
+              renderRoster(uiState.latest ? uiState.latest.roster : [], uiState.latest ? uiState.latest.roster_error : null);
+            });
+          }
           dom.rosterList.appendChild(card);
         }
       }
@@ -1571,6 +1741,24 @@
 
         dom.launchBtn.disabled = Boolean(data.running);
         dom.abortBtn.disabled = !data.running;
+        const camp = data.campaign || {};
+        const campActive = Boolean(data.running && camp.active);
+        if (dom.campLaunchBtn) dom.campLaunchBtn.disabled = Boolean(data.running);
+        if (dom.campPauseBtn) {
+          dom.campPauseBtn.disabled = !campActive;
+          dom.campPauseBtn.textContent = camp.paused ? "Resume" : "Pause";
+        }
+        if (dom.campSkipBtn) dom.campSkipBtn.disabled = !campActive;
+        if (dom.campRouteStrip) {
+          dom.campRouteStrip.textContent = "";
+          const route = Array.isArray(camp.planned_route) ? camp.planned_route : [];
+          for (const h of route) {
+            const p = document.createElement("span");
+            p.className = `route-pill mono ${h.status || "pending"}`;
+            p.textContent = `H${Number(h.hop_index || 0) + 1}:${h.device_id}`;
+            dom.campRouteStrip.appendChild(p);
+          }
+        }
 
         dom.statEvents.textContent = String(stats.records_sent_ok ?? stats.events_sent ?? 0);
         const failCount = Number(stats.records_failed ?? 0);
@@ -1972,6 +2160,58 @@
         }
       }
 
+      async function handleLaunchCampaign() {
+        const engineUrl = dom.engineUrlInput.value.trim();
+        safeSetLS("cybershield_engine_url_v2", engineUrl);
+        dom.summaryModal.classList.remove("open");
+        const roster = (uiState.latest && Array.isArray(uiState.latest.roster)) ? uiState.latest.roster : [];
+        let urls = roster.filter((r) => r.online !== false && r.reachable_from_generator).map((r) => r.url);
+        const sel = urls.filter((u) => uiState.selectedPoolUrls.has(u));
+        if (sel.length > 0) urls = sel;
+        if (!urls.length && dom.victimUrlInput.value.trim()) urls = [dom.victimUrlInput.value.trim()];
+        const explicitRaw = (dom.campExplicitInput ? dom.campExplicitInput.value : "").split(",").map((s) => s.trim()).filter(Boolean);
+        try {
+          await fetchWithTimeout("/api/campaign/start", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              engine_url: engineUrl,
+              target_urls: urls,
+              seed: Number(dom.campSeedInput ? dom.campSeedInput.value : 42) || 42,
+              route_policy: dom.campPolicyInput ? dom.campPolicyInput.value : "mixture",
+              explicit_route: explicitRaw,
+              num_hops: Number(dom.campHopsInput ? dom.campHopsInput.value : 3) || 3,
+              dwell_s: Number(dom.campDwellInput ? dom.campDwellInput.value : 5) || 5,
+              tempo: dom.campTempoInput ? dom.campTempoInput.value : "normal",
+              stealth: Number(dom.campStealthInput ? dom.campStealthInput.value : 0.35),
+              on_offline: dom.campOfflineInput ? dom.campOfflineInput.value : "skip",
+              speed: uiState.selectedSpeed,
+            }),
+          });
+          playTone("start");
+          const st = await fetchWithTimeout("/api/state");
+          applyState(st);
+        } catch (err) {
+          dom.probeResult.className = "probe-result mono err";
+          dom.probeResult.textContent = `✗ ${err.message || "Campaign start failed"}`;
+        }
+      }
+
+      async function handleCampaignPauseResume() {
+        const paused = Boolean(uiState.latest && uiState.latest.campaign && uiState.latest.campaign.paused);
+        try {
+          await fetchWithTimeout(paused ? "/api/campaign/resume" : "/api/campaign/pause", { method: "POST" });
+          const st = await fetchWithTimeout("/api/state");
+          applyState(st);
+        } catch (_err) {}
+      }
+
+      async function handleCampaignSkip() {
+        try {
+          await fetchWithTimeout("/api/campaign/skip", { method: "POST" });
+        } catch (_err) {}
+      }
+
       async function handleAbort() {
         try {
           await fetchWithTimeout("/api/stop", { method: "POST" });
@@ -2026,6 +2266,22 @@
       dom.victimUrlInput.addEventListener("change", () => {
         safeSetLS("cybershield_victim_url", dom.victimUrlInput.value.trim());
       });
+
+      if (dom.tabSingleBtn && dom.tabCampaignBtn) {
+        const setModeTab = (m) => {
+          uiState.execMode = m;
+          const isCamp = m === "campaign";
+          dom.tabSingleBtn.classList.toggle("active", !isCamp);
+          dom.tabCampaignBtn.classList.toggle("active", isCamp);
+          dom.singleModePanel.style.display = isCamp ? "none" : "block";
+          dom.campaignModePanel.classList.toggle("visible", isCamp);
+        };
+        dom.tabSingleBtn.addEventListener("click", () => setModeTab("single"));
+        dom.tabCampaignBtn.addEventListener("click", () => setModeTab("campaign"));
+      }
+      if (dom.campLaunchBtn) dom.campLaunchBtn.addEventListener("click", handleLaunchCampaign);
+      if (dom.campPauseBtn) dom.campPauseBtn.addEventListener("click", handleCampaignPauseResume);
+      if (dom.campSkipBtn) dom.campSkipBtn.addEventListener("click", handleCampaignSkip);
 
       dom.probeBtn.addEventListener("click", handleProbe);
       dom.testEngineBtn.addEventListener("click", handleTestEngine);

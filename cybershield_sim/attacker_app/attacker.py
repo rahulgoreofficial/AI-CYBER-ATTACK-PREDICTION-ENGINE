@@ -15,6 +15,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import json
+import math
 import os
 from pathlib import Path
 import queue
@@ -38,6 +39,37 @@ import uvicorn
 
 VALID_SCENARIOS = {"recon_scan", "burst", "killchain"}
 VALID_SPEEDS = {"normal", "slow"}
+CAMPAIGN_POLICIES = (
+    "vuln_greedy",
+    "proximity_first",
+    "crit_seeking",
+    "mixture",
+    "uniform_random",
+    "explicit_list",
+)
+VALID_TEMPOS = {"slow", "normal", "aggressive"}
+TEMPO_GAP_SECONDS = {"slow": 1.05, "normal": 0.56, "aggressive": 0.52}
+
+ROLE_PORTS: dict[str, list[int]] = {
+    "workstation": [135, 139, 445, 3389, 5985, 80, 443, 22, 5353, 8080, 9001, 5040],
+    "web_server": [80, 443, 8000, 8080, 8443, 3000, 5000, 9090, 22, 111, 25, 9200],
+    "database": [3306, 5432, 1433, 6379, 27017, 9200, 1521, 5000, 22, 443, 8080, 11211],
+    "server": [22, 80, 443, 445, 3389, 8080, 8443, 9000, 9090, 139, 135, 5900],
+    "router": [22, 23, 53, 80, 443, 161, 179, 8080, 8443, 1723, 8291, 2000],
+    "iot": [23, 80, 554, 1883, 8883, 8080, 22, 53, 502, 443, 1900, 5683],
+    "mobile": [443, 80, 5228, 5353, 8080, 62078, 5555, 22, 8443, 9000, 3478, 5060],
+}
+
+# Purely public role heuristics local to the generator (never queries engine risk/predictions)
+ROLE_PRIORS: dict[str, tuple[float, float, float]] = {
+    "workstation": (0.35, 0.50, 0.45),
+    "server": (0.75, 0.55, 0.65),
+    "web_server": (0.80, 0.65, 0.85),
+    "database": (0.95, 0.45, 0.40),
+    "router": (0.90, 0.40, 0.70),
+    "iot": (0.50, 0.75, 0.65),
+    "mobile": (0.40, 0.35, 0.50),
+}
 
 RECON_PORTS: list[int] = [
     21, 22, 23, 25, 53, 80, 110, 111, 135, 139, 143, 443, 445, 993, 995,
@@ -287,6 +319,189 @@ class StartRequest(BaseModel):
     speed: str = "normal"
 
 
+class CampaignStartRequest(BaseModel):
+    engine_url: str = Field(..., min_length=1, max_length=512)
+    target_urls: list[str] = Field(default_factory=list, max_length=16)
+    seed: int = Field(default=42)
+    route_policy: str = Field(default="mixture", min_length=1, max_length=64)
+    explicit_route: list[str] = Field(default_factory=list, max_length=16)
+    num_hops: int = Field(default=3, ge=1, le=12)
+    dwell_s: float = Field(default=5.0, ge=2.0, le=30.0)
+    tempo: Literal["slow", "normal", "aggressive"] = "normal"
+    stealth: float = Field(default=0.35, ge=0.0, le=1.0)
+    on_offline: Literal["skip", "reroute"] = "skip"
+    speed: str = "normal"
+
+
+def _pair_subnet_reach(ip_a: str, ip_b: str, role_a: str, role_b: str) -> float:
+    pa = (ip_a or "").split(".")
+    pb = (ip_b or "").split(".")
+    if len(pa) == 4 and len(pb) == 4 and pa[:3] == pb[:3]:
+        return 0.85
+    if role_a == role_b:
+        return 0.72
+    return 0.55
+
+
+def _softmax_policy_route(
+    verified_targets: list[dict[str, Any]],
+    *,
+    seed: int,
+    route_policy: str,
+    explicit_route: list[str],
+    num_hops: int,
+) -> list[dict[str, Any]]:
+    """
+    Build a deterministic seeded planned route over verified online targets using
+    the same stochastic softmax policy families as `research/campaign_sim/policies.py`.
+    Uses ONLY public target metadata (role, IP, URL); never reads engine risk/ledger.
+    """
+    if not verified_targets:
+        raise ValueError("At least one online, reachable verified target endpoint is required")
+
+    if route_policy == "explicit_list":
+        if not explicit_route:
+            raise ValueError("explicit_route is required when route_policy is 'explicit_list'")
+        by_url = {t["url"].rstrip("/"): t for t in verified_targets}
+        by_id = {t["device_id"]: t for t in verified_targets}
+        by_name = {t["name"]: t for t in verified_targets}
+        resolved: list[dict[str, Any]] = []
+        for token in explicit_route:
+            cleaned = str(token).strip().rstrip("/")
+            match = by_url.get(cleaned) or by_id.get(cleaned) or by_name.get(cleaned)
+            if not match:
+                raise ValueError(f"Explicit route target '{token}' is not online/reachable/verified")
+            resolved.append(dict(match))
+        out: list[dict[str, Any]] = []
+        for i in range(num_hops):
+            out.append(dict(resolved[i % len(resolved)]))
+        return out
+
+    rng = random.Random(seed)
+    pool = sorted(verified_targets, key=lambda x: (str(x["device_id"]), str(x["url"])))
+    if route_policy == "uniform_random":
+        entry = rng.choice(pool)
+    else:
+        ew = []
+        for cand in pool:
+            _crit, vuln, exp = ROLE_PRIORS.get(cand["role"], (0.5, 0.5, 0.5))
+            ew.append(math.exp((0.65 * exp + 0.35 * vuln) / 0.25))
+        entry = rng.choices(pool, weights=ew, k=1)[0]
+
+    route: list[dict[str, Any]] = [dict(entry)]
+    visited: set[str] = {entry["device_id"]}
+
+    raw_mix = [-math.log(max(1e-9, 1.0 - rng.random())) for _ in range(3)]
+    mix_tot = sum(raw_mix) or 1.0
+    wv, wp, wc = (raw_mix[0] / mix_tot, raw_mix[1] / mix_tot, raw_mix[2] / mix_tot)
+    params = {
+        "vuln_greedy": (0.14, 0.05),
+        "proximity_first": (0.14, 0.05),
+        "crit_seeking": (0.15, 0.06),
+        "mixture": (0.17, 0.07),
+        "uniform_random": (1.00, 1.00),
+    }
+    tau, eps = params.get(route_policy, (0.15, 0.05))
+
+    while len(route) < num_hops:
+        cur = route[-1]
+        cands = [t for t in pool if t["device_id"] not in visited]
+        if not cands:
+            cands = [t for t in pool if t["device_id"] != cur["device_id"]] or list(pool)
+        k = len(cands)
+        if route_policy == "uniform_random" or k == 1:
+            nxt = rng.choice(cands)
+        else:
+            utils: list[float] = []
+            for cand in cands:
+                crit, vuln, exp = ROLE_PRIORS.get(cand["role"], (0.5, 0.5, 0.5))
+                reach = _pair_subnet_reach(cur["ip"], cand["ip"], cur["role"], cand["role"])
+                dist_gain = 1.0 if cand["role"] in ("database", "router", "server") else 0.5
+                u_vuln = 0.70 * vuln + 0.15 * exp + 0.15 * reach
+                u_prox = 0.85 * reach + 0.15 * exp
+                u_crit = 0.55 * dist_gain + 0.35 * crit + 0.10 * reach
+                if route_policy == "vuln_greedy":
+                    utils.append(u_vuln)
+                elif route_policy == "proximity_first":
+                    utils.append(u_prox)
+                elif route_policy == "crit_seeking":
+                    utils.append(u_crit)
+                else:
+                    utils.append(wv * u_vuln + wp * u_prox + wc * u_crit)
+            max_u = max(utils)
+            exps = [math.exp((u - max_u) / max(1e-4, tau)) for u in utils]
+            sum_e = sum(exps) or 1.0
+            probs = [(1.0 - eps) * (ev / sum_e) + eps * (1.0 / k) for ev in exps]
+            tot_p = sum(probs) or 1.0
+            norm_probs = [p / tot_p for p in probs]
+            r = rng.random()
+            cum = 0.0
+            nxt = cands[-1]
+            for cand, p_val in zip(cands, norm_probs):
+                cum += p_val
+                if r <= cum:
+                    nxt = cand
+                    break
+        route.append(dict(nxt))
+        visited.add(nxt["device_id"])
+    return route
+
+
+def _build_hop_steps(
+    hop_idx: int,
+    total_hops: int,
+    target: dict[str, Any],
+    *,
+    dwell_s: float,
+    tempo: str,
+    stealth: float,
+    speed: str,
+    rng: random.Random,
+) -> list[dict[str, Any]]:
+    speed_mult = 2.0 if speed == "slow" else 1.0
+    base_gap = max(MIN_EVENT_GAP_SECONDS, TEMPO_GAP_SECONDS.get(tempo, 0.56) * speed_mult)
+    n_steps = max(3, min(14, int(round(dwell_s / base_gap))))
+
+    base_ports = list(ROLE_PORTS.get(target["role"], RECON_PORTS[:12]))
+    while len(base_ports) < n_steps:
+        for p in RECON_PORTS:
+            if p not in base_ports:
+                base_ports.append(p)
+            if len(base_ports) >= n_steps:
+                break
+    selected_ports = base_ports[:n_steps]
+    if stealth > 0.70:
+        rng.shuffle(selected_ports)
+    elif stealth >= 0.30 and len(selected_ports) >= 4:
+        split = len(selected_ports) // 2
+        tail = selected_ports[split:]
+        rng.shuffle(tail)
+        selected_ports = selected_ports[:split] + tail
+
+    steps: list[dict[str, Any]] = []
+    for idx, port in enumerate(selected_ports):
+        frac = (idx + 1) / float(n_steps)
+        if frac <= 0.35:
+            stage = "Reconnaissance (TA0043)"
+        elif frac <= 0.75:
+            stage = "Discovery (TA0007)"
+        elif frac <= 0.90:
+            stage = "Lateral Movement (T1021)" if hop_idx > 0 else "Initial Access (T1190)"
+        else:
+            stage = "Collection Prep (TA0009)"
+        steps.append({
+            "step_idx": idx,
+            "port": int(port),
+            "flows": 1 if stealth >= 0.5 else rng.randint(1, 3),
+            "stage": stage,
+            "base_wait": base_gap,
+            "pre_hop_probe": (hop_idx + 1 < total_hops and idx == n_steps - 1 and stealth < 0.85),
+            "progress_text": f"Hop {hop_idx + 1}/{total_hops} · {idx + 1}/{n_steps} (:{port})",
+            "detail": f"{stage} synthetic probe port {port} -> {target['device_id']}",
+        })
+    return steps
+
+
 def _banner_for_port(port: int) -> str:
     banners = {
         21: "vsftpd 3.0.5 (simulated)",
@@ -503,11 +718,35 @@ class AttackerRuntime:
         self._stop_event = threading.Event()
         self._shutdown_event = threading.Event()
         self._roster_wakeup = threading.Event()
+        self._skip_event = threading.Event()
+        self._paused: bool = False
+        self._campaign: dict[str, Any] = self._empty_campaign_state()
         self._worker_thread: threading.Thread | None = None
         self._poller_thread: threading.Thread | None = None
         self._preflight_thread: threading.Thread | None = None
         self._roster_thread: threading.Thread | None = None
         self._announce_rx_thread: threading.Thread | None = None
+
+    @staticmethod
+    def _empty_campaign_state() -> dict[str, Any]:
+        return {
+            "active": False,
+            "mode": "single",
+            "campaign_id": None,
+            "paused": False,
+            "policy": None,
+            "seed": None,
+            "tempo": "normal",
+            "stealth": 0.35,
+            "on_offline": "skip",
+            "current_hop": 0,
+            "total_hops": 0,
+            "current_target_id": None,
+            "skipped_hops": 0,
+            "rerouted_hops": 0,
+            "last_ledger_ts": None,
+            "planned_route": [],
+        }
 
     def _build_doctor_locked(self) -> dict[str, Any]:
         return {
@@ -578,6 +817,10 @@ class AttackerRuntime:
                     "target": dict(self._target_info) if self._target_info else None,
                     "last_summary": dict(self._last_summary) if self._last_summary else None,
                     "doctor": self._build_doctor_locked(),
+                },
+                "campaign": {
+                    **self._campaign,
+                    "planned_route": [dict(h) for h in self._campaign.get("planned_route", [])],
                 },
             }
             return payload, self._version
@@ -789,7 +1032,8 @@ class AttackerRuntime:
                 "url": u,
                 "ip": str(body.get("ip") or entry["ip"]),
                 "last_seen": entry["last_seen"],
-                "online": entry["online"],
+                "online": bool(entry["online"]),
+                "selectable": bool(entry["online"] and chk["reachable"]),
                 "source": entry["source"],
                 "mode": chk["mode"] or "unreachable",
                 "reachable_from_engine": entry["reachable_from_engine"],
@@ -803,7 +1047,7 @@ class AttackerRuntime:
         sig = json.dumps(
             [
                 (
-                    i["id"], i["url"], i["source"], i["mode"],
+                    i["id"], i["url"], i["source"], i["mode"], i["online"], i["selectable"],
                     i["reachable_from_engine"], i["engine_reach_error"],
                     i["reachable_from_generator"], i["generator_reach_error"],
                 )
@@ -964,6 +1208,9 @@ class AttackerRuntime:
         with self._lock:
             if self._running:
                 raise HTTPException(status_code=409, detail="Simulation scenario is already running")
+            offline_entry = next((r for r in self._roster if r.get("url") == victim_url and r.get("online") is False), None)
+            if offline_entry is not None:
+                raise HTTPException(status_code=400, detail=f"Target {offline_entry.get('id', victim_url)} is offline on Engine roster")
 
         # Mandatory handshake outside lock
         target_info = self.probe_victim(victim_url)
@@ -974,7 +1221,10 @@ class AttackerRuntime:
                 raise HTTPException(status_code=409, detail="Simulation scenario is already running")
             self._running = True
             self._stop = False
+            self._paused = False
             self._stop_event.clear()
+            self._skip_event.clear()
+            self._campaign = self._empty_campaign_state()
             self._progress = 0
             self._total = len(steps)
             self._scenario = req.scenario
@@ -1025,15 +1275,202 @@ class AttackerRuntime:
 
         return {"started": True, "target": target_info["device_id"]}
 
+    def start_campaign(self, req: CampaignStartRequest) -> dict[str, Any]:
+        if req.route_policy not in CAMPAIGN_POLICIES:
+            raise HTTPException(status_code=400, detail=f"Invalid route_policy: {req.route_policy}")
+        if req.speed not in VALID_SPEEDS:
+            raise HTTPException(status_code=400, detail=f"Invalid speed: {req.speed}")
+        try:
+            engine_url = validate_http_url(req.engine_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        with self._lock:
+            if self._running:
+                raise HTTPException(status_code=409, detail="Simulation scenario is already running")
+            roster_snap = list(self._roster)
+
+        raw_urls: list[str] = []
+        if req.target_urls:
+            seen_u: set[str] = set()
+            for raw_u in req.target_urls:
+                try:
+                    cu = validate_http_url(raw_u)
+                except ValueError as exc:
+                    raise HTTPException(status_code=400, detail=f"Invalid target URL '{raw_u}': {exc}")
+                roster_match = next((r for r in roster_snap if r.get("url") == cu), None)
+                if roster_match is not None and not roster_match.get("selectable", True):
+                    raise HTTPException(status_code=400, detail=f"Target {cu} is offline or unreachable")
+                if cu not in seen_u:
+                    seen_u.add(cu)
+                    raw_urls.append(cu)
+        else:
+            raw_urls = [r["url"] for r in roster_snap if r.get("selectable")]
+
+        if not raw_urls:
+            raise HTTPException(status_code=400, detail="No online, reachable verified endpoints available for campaign")
+
+        verified_targets: list[dict[str, Any]] = []
+        for u in raw_urls:
+            info = self.probe_victim(u)
+            verified_targets.append({**info, "url": u})
+
+        try:
+            planned_route = _softmax_policy_route(
+                verified_targets,
+                seed=req.seed,
+                route_policy=req.route_policy,
+                explicit_route=req.explicit_route,
+                num_hops=req.num_hops,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+        campaign_id = f"camp-s7-{uuid.uuid4().hex[:10]}"
+        route_cards = [
+            {
+                "hop_index": idx,
+                "device_id": t["device_id"],
+                "name": t["name"],
+                "role": t["role"],
+                "ip": t["ip"],
+                "url": t["url"],
+                "status": "pending",
+                "steps_done": 0,
+                "steps_total": 0,
+            }
+            for idx, t in enumerate(planned_route)
+        ]
+        phases = [
+            {
+                "name": f"Hop {idx + 1}: {t['device_id']}",
+                "status": "pending",
+                "progress": 0.0,
+                "total": 1,
+                "done": 0,
+            }
+            for idx, t in enumerate(planned_route)
+        ]
+
+        with self._lock:
+            if self._running:
+                raise HTTPException(status_code=409, detail="Simulation scenario is already running")
+            self._running = True
+            self._stop = False
+            self._paused = False
+            self._stop_event.clear()
+            self._skip_event.clear()
+            self._progress = 0
+            self._total = len(planned_route)
+            self._scenario = f"campaign:{req.route_policy}"
+            self._phase = phases[0]["name"] if phases else None
+            self._speed = req.speed
+            self._log = []
+            self._started_mono = time.monotonic()
+            self._finished_elapsed = 0.0
+            self._events_sent = 0
+            self._records_failed = 0
+            self._ports_probed_set = set()
+            self._hits_accepted = 0
+            self._hits_blocked = 0
+            self._active_engine_url = engine_url
+            self._doctor_url = engine_url
+            self._target_isolated = False
+            self._defender_detected = False
+            self._defender_pattern = None
+            self._phases = phases
+            self._telemetry = []
+            self._target_info = dict(planned_route[0])
+            self._ingest_times.clear()
+            self._hit_times.clear()
+            self._campaign = {
+                "active": True,
+                "mode": "campaign",
+                "campaign_id": campaign_id,
+                "paused": False,
+                "policy": req.route_policy,
+                "seed": req.seed,
+                "tempo": req.tempo,
+                "stealth": round(float(req.stealth), 3),
+                "on_offline": req.on_offline,
+                "current_hop": 0,
+                "total_hops": len(planned_route),
+                "current_target_id": planned_route[0]["device_id"],
+                "skipped_hops": 0,
+                "rerouted_hops": 0,
+                "last_ledger_ts": None,
+                "planned_route": route_cards,
+            }
+            self._append_log_locked(
+                "info",
+                f"[campaign] Planned {len(planned_route)}-hop route (policy={req.route_policy}, seed={req.seed}, operator-only): "
+                + " -> ".join(t["device_id"] for t in planned_route),
+            )
+
+            self._worker_thread = threading.Thread(
+                target=self._run_campaign_loop,
+                args=(engine_url, campaign_id, planned_route, req),
+                name="attacker-campaign",
+                daemon=True,
+            )
+            self._poller_thread = threading.Thread(
+                target=self._poll_defender_loop,
+                args=(engine_url, planned_route[0]["device_id"]),
+                name="attacker-defender-poller",
+                daemon=True,
+            )
+            self._worker_thread.start()
+            self._poller_thread.start()
+
+        return {
+            "started": True,
+            "campaign_id": campaign_id,
+            "planned_route": [t["device_id"] for t in planned_route],
+        }
+
+    def pause_campaign(self) -> dict[str, Any]:
+        with self._lock:
+            if not self._running or not self._campaign.get("active"):
+                raise HTTPException(status_code=400, detail="No active campaign to pause")
+            self._paused = True
+            self._campaign["paused"] = True
+            self._append_log_locked("warn", "[pause] Campaign paused by operator")
+            return {"ok": True, "paused": True}
+
+    def resume_campaign(self) -> dict[str, Any]:
+        with self._lock:
+            if not self._running or not self._campaign.get("active"):
+                raise HTTPException(status_code=400, detail="No active campaign to resume")
+            self._paused = False
+            self._campaign["paused"] = False
+            self._append_log_locked("ok", "[resume] Campaign resumed by operator")
+            return {"ok": True, "paused": False}
+
+    def skip_campaign_hop(self) -> dict[str, Any]:
+        with self._lock:
+            if not self._running or not self._campaign.get("active"):
+                raise HTTPException(status_code=400, detail="No active campaign to skip hop")
+            cur_id = self._campaign.get("current_target_id")
+            self._paused = False
+            self._campaign["paused"] = False
+            self._skip_event.set()
+            self._append_log_locked("warn", f"[skip] Operator skipped remaining steps on {cur_id}")
+            return {"ok": True, "skipped": cur_id}
+
     def stop(self) -> dict[str, Any]:
         with self._lock:
             if self._running and not self._stop:
                 self._stop = True
+                self._paused = False
+                if self._campaign.get("active"):
+                    self._campaign["paused"] = False
                 self._append_log_locked("warn", "[!] Abort signal received — halting after current tick")
             else:
                 self._stop = True
+                self._paused = False
                 self._version += 1
         self._stop_event.set()
+        self._skip_event.set()
         return {"ok": True}
 
     def shutdown(self) -> None:
@@ -1085,6 +1522,7 @@ class AttackerRuntime:
             with self._lock:
                 if not self._running:
                     break
+                active_tid = str(self._campaign.get("current_target_id") or target_id)
             try:
                 resp = self._session.get(f"{engine_url}/sim/state", timeout=HTTP_TIMEOUT)
                 if resp.status_code == 200:
@@ -1092,7 +1530,7 @@ class AttackerRuntime:
                     if isinstance(data, dict):
                         inc = data.get("incident")
                         if isinstance(inc, dict) and (
-                            inc.get("src_ip") == self.src_ip or inc.get("dst_id") == target_id
+                            inc.get("src_ip") == self.src_ip or inc.get("dst_id") == active_tid
                         ):
                             pattern = str(inc.get("pattern") or "ANOMALY_DETECTED")
                             with self._lock:
@@ -1102,7 +1540,7 @@ class AttackerRuntime:
                                     detected_logged = True
                                     self._append_log_locked(
                                         "warn",
-                                        f"[!] IDS alert observed — target may be hardened ({pattern})",
+                                        f"[!] IDS alert observed — {active_tid} ({pattern})",
                                     )
                                 else:
                                     self._version += 1
@@ -1110,25 +1548,419 @@ class AttackerRuntime:
                         devices = data.get("devices")
                         if isinstance(devices, list):
                             for dev in devices:
-                                if isinstance(dev, dict) and dev.get("id") == target_id:
+                                if isinstance(dev, dict) and dev.get("id") == active_tid:
                                     is_iso = dev.get("state") == "isolated" or dev.get("isolated") is True
-                                    if is_iso:
-                                        with self._lock:
-                                            was = self._target_isolated
-                                            self._target_isolated = True
-                                            if not isolated_logged and not was:
-                                                isolated_logged = True
-                                                self._append_log_locked(
-                                                    "bad",
-                                                    "[x] Connection refused — target quarantined by CyberShield AI",
-                                                )
-                                            else:
-                                                self._version += 1
+                                    with self._lock:
+                                        was = self._target_isolated
+                                        self._target_isolated = is_iso
+                                        if is_iso and not isolated_logged and not was:
+                                            isolated_logged = True
+                                            self._append_log_locked(
+                                                "bad",
+                                                f"[x] Connection refused — {active_tid} quarantined by CyberShield AI",
+                                            )
+                                        elif was != is_iso:
+                                            self._version += 1
                                     break
             except Exception:
                 pass
             if self._stop_event.wait(0.55):
                 break
+
+    def _wait_if_paused(self) -> bool:
+        """Sleep cleanly while campaign is paused; returns False if aborted or skipped."""
+        while not self._stop_event.is_set() and not self._shutdown_event.is_set():
+            with self._lock:
+                if not self._paused:
+                    return True
+            if self._skip_event.is_set():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def _run_campaign_loop(
+        self,
+        engine_url: str,
+        campaign_id: str,
+        planned_route: list[dict[str, Any]],
+        req: CampaignStartRequest,
+    ) -> None:
+        rng = random.Random(req.seed + 1009)
+        prev_compromised: dict[str, Any] | None = None
+        visited_ids: set[str] = set()
+        seq_counter = 0
+
+        try:
+            hop_idx = 0
+            while hop_idx < len(planned_route):
+                if self._stop_event.is_set() or self._shutdown_event.is_set():
+                    break
+                if not self._wait_if_paused():
+                    break
+
+                cur_target = planned_route[hop_idx]
+                cur_id = cur_target["device_id"]
+                cur_url = cur_target["url"]
+                visited_ids.add(cur_id)
+
+                # Verify target live immediately before starting hop
+                try:
+                    live_probe = self.probe_victim(cur_url)
+                    cur_target["ip"] = live_probe.get("ip") or cur_target["ip"]
+                except HTTPException:
+                    with self._lock:
+                        self._campaign["planned_route"][hop_idx]["status"] = "offline"
+                        self._phases[hop_idx]["status"] = "done"
+                        self._campaign["skipped_hops"] = int(self._campaign["skipped_hops"]) + 1
+                        self._append_log_locked("warn", f"[offline] Endpoint {cur_id} unreachable before hop start ({req.on_offline})")
+                        roster_snap = list(self._roster)
+                    if req.on_offline == "reroute":
+                        future_ids = {t["device_id"] for t in planned_route[hop_idx:]}
+                        alt = next(
+                            (r for r in roster_snap if r.get("selectable") and r.get("id") not in (visited_ids | future_ids)),
+                            None,
+                        ) or next(
+                            (r for r in roster_snap if r.get("selectable") and r.get("id") not in visited_ids),
+                            None,
+                        )
+                        if alt:
+                            try:
+                                alt_info = self.probe_victim(alt["url"])
+                                alt_target = {**alt_info, "url": alt["url"]}
+                                planned_route[hop_idx] = alt_target
+                                with self._lock:
+                                    self._campaign["rerouted_hops"] = int(self._campaign["rerouted_hops"]) + 1
+                                    self._campaign["planned_route"][hop_idx] = {
+                                        "hop_index": hop_idx,
+                                        "device_id": alt_target["device_id"],
+                                        "name": alt_target["name"],
+                                        "role": alt_target["role"],
+                                        "ip": alt_target["ip"],
+                                        "url": alt_target["url"],
+                                        "status": "pending",
+                                        "steps_done": 0,
+                                        "steps_total": 0,
+                                    }
+                                    self._append_log_locked("info", f"[reroute] Pivoting instead to {alt_target['device_id']}")
+                                continue
+                            except HTTPException:
+                                pass
+                    hop_idx += 1
+                    continue
+
+                hop_steps = _build_hop_steps(
+                    hop_idx,
+                    len(planned_route),
+                    cur_target,
+                    dwell_s=req.dwell_s,
+                    tempo=req.tempo,
+                    stealth=req.stealth,
+                    speed=req.speed,
+                    rng=rng,
+                )
+                with self._lock:
+                    self._skip_event.clear()
+
+                # Write ONE evaluation ledger entry strictly at the moment this pivot hop starts
+                if prev_compromised is not None:
+                    if not self._respect_rate_cap(self._ingest_times):
+                        break
+                    eval_body = {
+                        "campaign_id": campaign_id,
+                        "from": prev_compromised["device_id"],
+                        "to": cur_id,
+                    }
+                    try:
+                        r_eval = self._session.post(f"{engine_url}/sim/eval/hop", json=eval_body, timeout=HTTP_TIMEOUT)
+                        with self._lock:
+                            self._campaign["last_ledger_ts"] = time.time()
+                            self._append_log_locked(
+                                "ok" if r_eval.status_code == 200 else "warn",
+                                f"[ledger] Recorded hop {prev_compromised['device_id']} -> {cur_id} (HTTP {r_eval.status_code})",
+                            )
+                    except requests.RequestException as exc:
+                        with self._lock:
+                            self._append_log_locked("warn", f"[ledger] /sim/eval/hop failed ({exc.__class__.__name__})")
+
+                hop_session_id = f"{campaign_id}-h{hop_idx}"
+                hop_src_ip = prev_compromised["ip"] if prev_compromised is not None else self.src_ip
+                hop_origin = "internal" if prev_compromised is not None else "external"
+                consec_hit_errs = 0
+                hop_aborted_offline = False
+                hop_skipped = False
+
+                for step in hop_steps:
+                    if self._stop_event.is_set() or self._shutdown_event.is_set():
+                        break
+                    if not self._wait_if_paused():
+                        break
+                    if self._skip_event.is_set():
+                        self._skip_event.clear()
+                        hop_skipped = True
+                        break
+
+                    if not self._respect_rate_cap(self._ingest_times):
+                        break
+                    if step["step_idx"] == 0:
+                        with self._lock:
+                            self._target_info = dict(cur_target)
+                            self._target_isolated = (live_probe.get("mode") == "isolated")
+                            self._phase = f"Hop {hop_idx + 1}: {cur_id}"
+                            self._campaign["current_hop"] = hop_idx + 1
+                            self._campaign["current_target_id"] = cur_id
+                            self._campaign["planned_route"][hop_idx]["status"] = "running"
+                            self._campaign["planned_route"][hop_idx]["steps_total"] = len(hop_steps)
+                            self._phases[hop_idx]["status"] = "running"
+                            self._phases[hop_idx]["total"] = len(hop_steps)
+                            self._phases[hop_idx]["done"] = 0
+                            self._phases[hop_idx]["progress"] = 0.0
+                            self._append_log_locked(
+                                "info",
+                                f"[hop {hop_idx + 1}/{len(planned_route)}] Active target -> {cur_id} ({cur_target['ip']}, {cur_target['role']})",
+                            )
+
+                    seq_counter += 1
+                    tick_start = time.monotonic()
+                    port_val = int(step["port"])
+                    flows_val = int(step["flows"])
+                    is_late = "Lateral" in step["stage"] or "Initial" in step["stage"] or "Collection" in step["stage"]
+
+                    events_batch: list[dict[str, Any]] = [
+                        {
+                            "src_ip": hop_src_ip,
+                            "dst_id": cur_id,
+                            "dst_port": port_val,
+                            "flows": flows_val,
+                            "proto": "HTTP" if port_val in (80, 443, 8000, 8080, 8443) else "TCP",
+                            "bytes": flows_val * (384 if is_late else 64),
+                            "duration_ms": 28.0 if is_late else 11.0,
+                            "tcp_flags": {"syn": flows_val, "rst": 1 if hop_origin == "internal" else 0, "ack": flows_val if is_late else 0},
+                            "session_id": hop_session_id,
+                            "seq": seq_counter,
+                            "origin": hop_origin,
+                        }
+                    ]
+
+                    # Optional early pre-hop internal probe telemetry emitted in the final step of hop
+                    nxt_target = planned_route[hop_idx + 1] if (step["pre_hop_probe"] and hop_idx + 1 < len(planned_route)) else None
+                    if nxt_target is not None:
+                        nxt_ports = ROLE_PORTS.get(nxt_target["role"], RECON_PORTS)
+                        events_batch.append({
+                            "src_ip": cur_target["ip"],
+                            "dst_id": nxt_target["device_id"],
+                            "dst_port": int(nxt_ports[0]),
+                            "flows": 1,
+                            "proto": "TCP",
+                            "bytes": 64,
+                            "duration_ms": 9.5,
+                            "tcp_flags": {"syn": 1, "rst": 1, "ack": 0},
+                            "session_id": f"{hop_session_id}-prehop",
+                            "seq": seq_counter + 1,
+                            "origin": "internal",
+                        })
+
+                    telem_row = {
+                        "ts": time.time(),
+                        "port": port_val,
+                        "flows": flows_val,
+                        "status": "pending",
+                        "reason": "Dispatching",
+                        "hit_status": "pending",
+                    }
+                    with self._lock:
+                        self._telemetry.append(telem_row)
+                        if len(self._telemetry) > 32:
+                            self._telemetry = self._telemetry[-32:]
+                        self._version += 1
+
+                    # Never send planned_route / campaign_hint / route_policy to Engine!
+                    t_ing = time.monotonic()
+                    try:
+                        r_ing = self._session.post(f"{engine_url}/sim/ingest", json={"events": events_batch}, timeout=HTTP_TIMEOUT)
+                        rtt_ms = round((time.monotonic() - t_ing) * 1000.0, 1)
+                        with self._lock:
+                            if r_ing.status_code == 200:
+                                self._events_sent += len(events_batch)
+                                self._ports_probed_set.add(port_val)
+                                self._doctor_connected = True
+                                self._doctor_last_ok_ts = time.time()
+                                self._doctor_last_error = None
+                                self._doctor_last_hint = None
+                                self._doctor_status_code = 200
+                                self._doctor_rtt_ms = rtt_ms
+                                telem_row["status"] = 200
+                                telem_row["reason"] = "200 OK"
+                            else:
+                                code_tok, reason_lbl, hint_txt = _classify_http_failure(status_code=r_ing.status_code, body_text=r_ing.text[:256])
+                                self._records_failed += 1
+                                self._doctor_connected = False
+                                self._doctor_last_error = reason_lbl
+                                self._doctor_last_hint = hint_txt
+                                self._doctor_status_code = r_ing.status_code
+                                telem_row["status"] = code_tok
+                                telem_row["reason"] = reason_lbl
+                                self._append_log_locked("warn", f"[!] Engine ingest {reason_lbl}")
+                    except requests.RequestException as exc:
+                        code_tok, reason_lbl, hint_txt = _classify_http_failure(exc=exc)
+                        with self._lock:
+                            self._records_failed += 1
+                            self._doctor_connected = False
+                            self._doctor_last_error = reason_lbl
+                            self._doctor_last_hint = hint_txt
+                            telem_row["status"] = code_tok
+                            telem_row["reason"] = reason_lbl
+                            self._append_log_locked("warn", f"[!] Engine unreachable ({reason_lbl}), continuing")
+
+                    if self._stop_event.is_set() or self._shutdown_event.is_set():
+                        break
+
+                    # Send hit ONLY to currently active hop endpoint
+                    if not self._respect_rate_cap(self._hit_times):
+                        break
+                    hit_payload = {
+                        "attacker": hop_src_ip,
+                        "scenario": f"campaign:{req.route_policy}",
+                        "progress": step["progress_text"],
+                        "phase": step["stage"],
+                        "detail": step["detail"],
+                    }
+                    try:
+                        r_hit = self._session.post(f"{cur_url}/sim/hit", json=hit_payload, timeout=HTTP_TIMEOUT)
+                        consec_hit_errs = 0
+                        telem_row["hit_status"] = r_hit.status_code
+                        with self._lock:
+                            if r_hit.status_code == 200:
+                                self._hits_accepted += 1
+                                self._append_log_locked("ok" if step["step_idx"] == 0 else "info", f"[{step['stage']}] {cur_id}:{port_val} (origin={hop_origin})")
+                            elif r_hit.status_code == 503:
+                                self._hits_blocked += 1
+                                self._target_isolated = True
+                                self._append_log_locked("bad", f"[blocked] {cur_id}:{port_val} -> refused (isolated)")
+                            else:
+                                self._append_log_locked("warn", f"[!] {cur_id} returned HTTP {r_hit.status_code}")
+                    except requests.RequestException as exc:
+                        consec_hit_errs += 1
+                        telem_row["hit_status"] = "conn_err"
+                        # Check immediately if target died mid-hop
+                        still_up = False
+                        try:
+                            self.probe_victim(cur_url)
+                            still_up = True
+                        except HTTPException:
+                            still_up = False
+                        if not still_up or consec_hit_errs >= 2:
+                            hop_aborted_offline = True
+                            with self._lock:
+                                self._campaign["planned_route"][hop_idx]["status"] = "offline"
+                                self._campaign["skipped_hops"] = int(self._campaign["skipped_hops"]) + 1
+                                self._append_log_locked("bad", f"[offline] Endpoint {cur_id} went offline mid-hop ({exc.__class__.__name__})")
+                            break
+
+                    with self._lock:
+                        sdone = int(step["step_idx"]) + 1
+                        self._campaign["planned_route"][hop_idx]["steps_done"] = sdone
+                        p_obj = self._phases[hop_idx]
+                        p_obj["done"] = sdone
+                        p_obj["progress"] = round(min(100.0, (sdone / max(1, len(hop_steps))) * 100.0), 1)
+                        self._version += 1
+
+                    # Sleep remaining jittered wait while remaining responsive to abort/skip
+                    target_wait = max(MIN_EVENT_GAP_SECONDS, float(step["base_wait"]) * rng.uniform(0.88, 1.12))
+                    rem = max(0.0, target_wait - (time.monotonic() - tick_start))
+                    if rem > 0.005:
+                        deadline = time.monotonic() + rem
+                        while time.monotonic() < deadline:
+                            if self._stop_event.is_set() or self._skip_event.is_set() or self._shutdown_event.is_set():
+                                break
+                            time.sleep(min(0.05, max(0.005, deadline - time.monotonic())))
+
+                # Finalize hop state & optional reroute
+                with self._lock:
+                    if hop_skipped:
+                        self._campaign["planned_route"][hop_idx]["status"] = "skipped"
+                        self._campaign["skipped_hops"] = int(self._campaign["skipped_hops"]) + 1
+                    elif not hop_aborted_offline and not self._stop_event.is_set():
+                        self._campaign["planned_route"][hop_idx]["status"] = "done"
+                    self._phases[hop_idx]["status"] = "done"
+                    self._phases[hop_idx]["progress"] = 100.0
+                    self._progress = hop_idx + 1
+                    self._version += 1
+
+                if not hop_aborted_offline:
+                    prev_compromised = cur_target
+                elif req.on_offline == "reroute":
+                    with self._lock:
+                        roster_snap = list(self._roster)
+                    future_ids = {t["device_id"] for t in planned_route[hop_idx:]}
+                    alt = next(
+                        (r for r in roster_snap if r.get("selectable") and r.get("id") not in (visited_ids | future_ids)),
+                        None,
+                    ) or next(
+                        (r for r in roster_snap if r.get("selectable") and r.get("id") not in visited_ids),
+                        None,
+                    )
+                    if alt:
+                        try:
+                            alt_info = self.probe_victim(alt["url"])
+                            planned_route.insert(hop_idx + 1, {**alt_info, "url": alt["url"]})
+                            with self._lock:
+                                self._campaign["rerouted_hops"] = int(self._campaign["rerouted_hops"]) + 1
+                                self._campaign["total_hops"] = len(planned_route)
+                                self._campaign["planned_route"].insert(hop_idx + 1, {
+                                    "hop_index": hop_idx + 1,
+                                    "device_id": alt_info["device_id"],
+                                    "name": alt_info["name"],
+                                    "role": alt_info["role"],
+                                    "ip": alt_info["ip"],
+                                    "url": alt["url"],
+                                    "status": "pending",
+                                    "steps_done": 0,
+                                    "steps_total": 0,
+                                })
+                                self._phases.insert(hop_idx + 1, {
+                                    "name": f"Hop {hop_idx + 2}: {alt_info['device_id']} (reroute)",
+                                    "status": "pending",
+                                    "progress": 0.0,
+                                    "total": 1,
+                                    "done": 0,
+                                })
+                                self._total = len(planned_route)
+                                self._append_log_locked("info", f"[reroute] Scheduled fallback target {alt_info['device_id']}")
+                        except HTTPException:
+                            pass
+
+                hop_idx += 1
+        finally:
+            end_mono = time.monotonic()
+            with self._lock:
+                self._finished_elapsed = round(max(0.0, end_mono - self._started_mono), 2)
+                aborted = self._stop
+                self._running = False
+                self._paused = False
+                self._campaign["active"] = False
+                self._campaign["paused"] = False
+                self._append_log_locked(
+                    "warn" if aborted else "ok",
+                    f"[campaign] {'Aborted' if aborted else 'Completed'} {self._progress}/{self._total} hops in {self._finished_elapsed:.1f}s "
+                    f"(records={self._events_sent}, skipped={self._campaign.get('skipped_hops', 0)})",
+                )
+                self._last_summary = {
+                    "scenario": self._scenario or "campaign",
+                    "duration_sec": self._finished_elapsed,
+                    "events_sent": self._events_sent,
+                    "records_sent_ok": self._events_sent,
+                    "records_failed": self._records_failed,
+                    "ports_probed": len(self._ports_probed_set),
+                    "hits_accepted": self._hits_accepted,
+                    "hits_blocked": self._hits_blocked,
+                    "defender_detected": self._defender_detected,
+                    "defender_pattern": self._defender_pattern,
+                    "target_isolated": self._target_isolated,
+                    "aborted": aborted,
+                    "finished_at": time.time(),
+                }
+                self._version += 1
+            self._stop_event.set()
 
     def _run_scenario_loop(
         self,
@@ -1542,6 +2374,26 @@ def api_test_engine(req: EngineTestRequest | None = None) -> dict[str, Any]:
 @app.post("/api/start")
 def api_start(req: StartRequest) -> dict[str, Any]:
     return get_runtime().start(req)
+
+
+@app.post("/api/campaign/start")
+def api_campaign_start(req: CampaignStartRequest) -> dict[str, Any]:
+    return get_runtime().start_campaign(req)
+
+
+@app.post("/api/campaign/pause")
+def api_campaign_pause() -> dict[str, Any]:
+    return get_runtime().pause_campaign()
+
+
+@app.post("/api/campaign/resume")
+def api_campaign_resume() -> dict[str, Any]:
+    return get_runtime().resume_campaign()
+
+
+@app.post("/api/campaign/skip")
+def api_campaign_skip() -> dict[str, Any]:
+    return get_runtime().skip_campaign_hop()
 
 
 @app.post("/api/stop")

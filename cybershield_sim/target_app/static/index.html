@@ -1628,9 +1628,10 @@
         dom.atkHitsPill.textContent = `Hits: ${data.hits ?? 0}`;
 
         const phaseStr = String(data.phase || "").toLowerCase();
-        const isKillchain = data.scenario === "killchain" || phaseStr.includes("persist") || phaseStr.includes("exfil");
-        dom.persistenceCard.style.display = isKillchain && phaseStr.includes("persist") ? "block" : "none";
-        dom.exfilCard.style.display = isKillchain && phaseStr.includes("exfil") ? "block" : "none";
+        const isPersist = phaseStr.includes("persist") || phaseStr.includes("collect");
+        const isExfil = phaseStr.includes("exfil") || phaseStr.includes("lateral");
+        dom.persistenceCard.style.display = isPersist ? "block" : "none";
+        dom.exfilCard.style.display = isExfil ? "block" : "none";
 
         if ((data.hits ?? 0) > state.lastHitsSeen && mode === "under_attack") {
           state.lastHitsSeen = data.hits;
