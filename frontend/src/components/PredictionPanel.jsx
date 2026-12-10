@@ -119,11 +119,11 @@ export default function PredictionPanel({ predictions, selectedDevice, onDeviceS
                 #{pred.rank}
               </div>
 
-              <div className="prediction-item__info">
-                <div className="prediction-item__name" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
+              <div className="prediction-item__info" style={{ minWidth: 0 }}>
+                <div className="prediction-item__name" style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap', wordBreak: 'break-word' }}>
                   <span>{pred.device_id}</span>
                   {String(pred.department || '').includes('virtual') && (
-                    <span className="sim-badge sim-badge--virtual" style={{ fontSize: '0.55rem' }}>virtual</span>
+                    <span className="sim-badge sim-badge--virtual" style={{ fontSize: '0.54rem', flexShrink: 0 }}>virtual</span>
                   )}
                 </div>
                 <div className="prediction-item__type">

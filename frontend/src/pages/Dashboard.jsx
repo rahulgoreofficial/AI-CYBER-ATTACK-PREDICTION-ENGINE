@@ -906,10 +906,10 @@ export default function Dashboard({
 
       <div className="dashboard__graph">
         {loadingMain ? (
-          <div className="cyber-card" style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <div className="loading-state">
-              <div className="loading-spinner" />
-            </div>
+          <div className="cyber-card skeleton-card" style={{ height: '100%' }} aria-busy="true" aria-label="Loading topology">
+            <div className="skeleton-line" style={{ width: '40%' }} />
+            <div className="skeleton-line" style={{ width: '100%', height: '240px', borderRadius: '10px' }} />
+            <div className="skeleton-line" style={{ width: '65%' }} />
           </div>
         ) : (
           <NetworkGraph

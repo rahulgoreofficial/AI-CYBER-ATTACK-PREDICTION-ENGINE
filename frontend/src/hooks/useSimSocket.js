@@ -18,6 +18,7 @@ export function useSimSocket() {
   const mountedRef = useRef(true);
   const toastTimersRef = useRef(new Set());
   const deviceIdsRef = useRef(new Set());
+  const prevCampFocusRef = useRef({});
 
   const pushToast = useCallback((kind, message) => {
     if (!mountedRef.current) return;
@@ -197,6 +198,12 @@ export function useSimSocket() {
         }
 
         if (type === 'campaign_update' && msg.campaign) {
+          const cid = msg.campaign.campaign_id || msg.campaign.src_ip;
+          const focus = msg.campaign.current_focus_node;
+          if (cid && focus && prevCampFocusRef.current[cid] !== focus) {
+            prevCampFocusRef.current[cid] = focus;
+            pushToast('info', `Hop started: targeting ${focus}`);
+          }
           setSimState((prev) => {
             if (!prev) return prev;
             const prevList = Array.isArray(prev.campaigns) ? prev.campaigns : [];
@@ -221,6 +228,10 @@ export function useSimSocket() {
         }
 
         if (type === 'forecast_evaluated' && msg.summary) {
+          if (msg.entry?.from && msg.entry?.to) {
+            const tag = msg.entry.hit_at_1 ? 'HIT@1' : msg.entry.hit_at_3 ? 'HIT@3' : msg.entry.evaluated ? 'MISS' : 'RECORDED';
+            pushToast('verified', `Hop evaluated: ${msg.entry.from} → ${msg.entry.to} (${tag})`);
+          }
           setSimState((prev) => (prev ? { ...prev, seq: msgSeq ?? prev.seq, eval_summary: msg.summary } : prev));
           return;
         }

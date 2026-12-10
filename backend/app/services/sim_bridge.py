@@ -1773,6 +1773,10 @@ class SimBridge:
         if len(camp["timeline"]) > 100:
             camp["timeline"] = camp["timeline"][-100:]
         self._campaigns[src] = camp
+        if len(self._campaigns) > 20:
+            oldest_key = min(self._campaigns, key=lambda k: float(self._campaigns[k].get("updated_ts", 0.0)))
+            if oldest_key != src:
+                self._campaigns.pop(oldest_key, None)
         self._persist_campaign(camp)
 
         inc_id = f"inc-{int(now_wall * 1000)}"

@@ -66,7 +66,7 @@ export default function App() {
         {openIncident && (
           <div className="sim-global-banner" role="alert">
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-              <span className="sim-badge sim-badge--under_attack">SYNTHETIC DATA - SIMULATION ONLY</span>
+              <span className="sim-badge sim-badge--under_attack">Lab telemetry · active alert</span>
               <span>
                 ALERT: anomalous activity detected ({openIncident.effective_pattern || openIncident.pattern}) — Source{' '}
                 <span className="font-mono">{openIncident.src_ip}</span> →{' '}

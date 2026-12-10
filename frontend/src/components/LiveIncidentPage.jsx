@@ -169,6 +169,16 @@ export default function LiveIncidentPage({ simState, refreshSimState, lastSynced
 
   const fmtTime = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString() : '—');
 
+  if (!simState) {
+    return (
+      <div className="skeleton-card" aria-busy="true" aria-label="Loading live incident state">
+        <div className="skeleton-line skeleton-line--short" />
+        <div className="skeleton-line skeleton-line--wide" />
+        <div className="skeleton-line skeleton-line--med" />
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-lg)' }}>
       {/* Header strip + Synthetic Honesty Disclosure */}
@@ -208,7 +218,7 @@ export default function LiveIncidentPage({ simState, refreshSimState, lastSynced
             )}
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-            <span className="sim-source-notice">SYNTHETIC DATA - SIMULATION ONLY</span>
+            <span className="sim-source-notice" title="Source: synthetic lab telemetry">Lab telemetry · virtual control</span>
             <span className="sim-chip font-mono">Last telemetry received: {lastTelemLabel}</span>
             <span className="sim-chip font-mono">
               Risk Path: <strong style={{ color: riskPath === 'trained_model' ? 'var(--sim-green)' : 'var(--sim-amber)' }}>{riskPath}</strong>

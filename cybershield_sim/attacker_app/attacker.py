@@ -611,8 +611,8 @@ def _build_scenario_plan(scenario: str) -> tuple[list[dict[str, Any]], list[dict
             "port": port,
             "flows": flows,
             "base_wait": 1.0,
-            "progress_text": f"Exploitation {idx + 1}/6 (:{port})",
-            "detail": f"Simulated payload handshake probe port {port} (fictional)",
+            "progress_text": f"Validation {idx + 1}/6 (:{port})",
+            "detail": f"Synthetic stage-3 service probe port {port} (lab telemetry)",
         })
     for idx in range(4):
         steps.append({
@@ -622,8 +622,8 @@ def _build_scenario_plan(scenario: str) -> tuple[list[dict[str, Any]], list[dict
             "port": 445,
             "flows": 0,
             "base_wait": 1.0,
-            "progress_text": f"Persistence {idx + 1}/4 (narrative)",
-            "detail": "Simulated startup persistence check (fictional visual only)",
+            "progress_text": f"Persistence {idx + 1}/4 (stage indicator)",
+            "detail": "Synthetic TA0003 persistence visual state (lab telemetry)",
         })
     for idx in range(4):
         steps.append({
@@ -633,8 +633,8 @@ def _build_scenario_plan(scenario: str) -> tuple[list[dict[str, Any]], list[dict
             "port": 443,
             "flows": 0,
             "base_wait": 1.0,
-            "progress_text": f"Exfiltration {idx + 1}/4 (narrative)",
-            "detail": "Simulated outbound staging transfer (fictional visual only)",
+            "progress_text": f"Exfiltration {idx + 1}/4 (stage indicator)",
+            "detail": "Synthetic TA0010 staging visual state (lab telemetry)",
         })
     return steps, phases
 
@@ -2176,12 +2176,12 @@ class AttackerRuntime:
                 with self._lock:
                     if not step["send_ingest"]:
                         if phase_name == "Persistence":
-                            msg = "[persist] Simulated registry startup marker staged (fictional)"
+                            msg = "[persist] Synthetic TA0003 startup indicator staged (lab telemetry)"
                         else:
-                            msg = "[exfil] Simulated encrypted staging chunk 1.2 MB -> sink (fictional)"
+                            msg = "[exfil] Synthetic TA0010 staging chunk 1.2 MB -> sink (lab telemetry)"
                         level = "warn"
                     elif hit_status == 503:
-                        msg = f"[blocked] {target_ip}:{step['port']} -> refused (target isolated)"
+                        msg = f"[blocked] {target_ip}:{step['port']} -> refused (endpoint contained)"
                         level = "bad"
                     elif scenario == "recon_scan" or phase_name == "Recon":
                         msg = _build_recon_line(target_ip, int(step["port"]))
@@ -2193,7 +2193,7 @@ class AttackerRuntime:
                         msg = f"[enum] {target_ip}:{step['port']} -> HTTP options & header probe ({step['flows']} flows)"
                         level = "info"
                     else:
-                        msg = f"[exploit] {target_ip}:{step['port']} -> simulated handshake test ({step['flows']} flows, fictional)"
+                        msg = f"[stage-3] {target_ip}:{step['port']} -> synthetic service validation ({step['flows']} flows)"
                         level = "warn"
 
                     self._append_log_locked(level, msg)

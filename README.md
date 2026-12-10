@@ -381,21 +381,46 @@ New-NetFirewallRule -DisplayName "CyberShield Lab UDP Announce" -Direction Inbou
 | `Endpoints online (0)` on dashboard and target shows `Engine: engine not reachable` | Main backend not bound to `0.0.0.0`, wrong `--engine` IP, or PC1 firewall blocks `:8000` | Ensure `--host 0.0.0.0` on PC1; run `python tools/lab_doctor.py diagnose --engine http://<PC1_IP>:8000` from PC2/PC3 |
 | Campus Wi-Fi drops packets / `--announce` fails | AP Client Isolation enabled on Wi-Fi | Move all lab PCs onto a phone hotspot or local travel router with client isolation off |
 
-### 6-Minute College Presentation Demo Script
-1. **Min 0–1 (Topology & Readiness):** Show **`Live Simulation (3-device lab)`** on Device A; point out `sim socket: live`, `Endpoints online (1)`, and the separation between physical LAN endpoints and `virtual (synthetic)` nodes.
-2. **Min 1–2 (Independent Port-Scan Detection):** Trigger **`recon_scan`** from Device C. Within **< 6 seconds**, `PORT_SCAN_PATTERN` (`≥ 8` distinct destination ports in 10 s) fires across `/ws/network`, raising the global `SIMULATION ALERT` banner on all open dashboards.
-3. **Min 2–3 (Next-Node State Forecast & Factor Breakdown):** Click **`Open incident`** to open **`Live Incident Workbench`**. Show the Markov top-3 forecast distribution (*"Forecast, not a guarantee"*) and the honest **`rule-based`** factor breakdown (`Source: synthetic lab telemetry`).
-4. **Min 3–4 (Virtual Containment & Live Verification):** Click **`Contain alerted node`** -> confirm inside the in-page modal (no browser `alert`/`confirm`). Show Device B automatically entering `isolated` state (`HTTP 503` on new simulated hits), then click **`Verify containment`** to inspect `GET /status` live proof (`MATCH VERIFIED`, `blocked_attempts`).
-5. **Min 4–5 (Restore & SQLite Audit Export):** Click **`Restore all`** -> confirm Device B returns to `normal`, global banner closes, and download **`Export CSV`** / **`Export JSON`** from the persisted `data/sim_audit.db` log.
+### 6-Minute College Presentation Demo Script (Multi-PC Lab)
+1. **Min 0–1 (5-PC Discovery & Readiness):** Show **`Live Simulation (3-device lab)`** on PC1; verify `sim socket: live`, `Endpoints online (2-4)`, `Lab telemetry` provenance chip, and clear separation between physical monitored endpoints (`Monitored Endpoint`) and `virtual (synthetic)` assets.
+2. **Min 1–2 (Multi-Victim Campaign & Independent Detection):** On PC2 (`attacker.py` `:9002`), select the discovered endpoints from `/sim/lab/roster`, choose a deterministic seed + policy (`vulnerability_greedy` / `criticality_seeking`), and click **Start Campaign**. Within **< 6 seconds**, `PORT_SCAN_PATTERN` / ML anomaly detection fires independently from raw telemetry over `/ws/network`.
+3. **Min 2–4 (Next-Target Forecast, Attack Properties & SHAP):** Open **`Dashboard`** and **`Live Incident`** side-by-side: inspect the animated lateral edges, **`Attack Properties`** (port-order scatter, inter-arrival histogram, rate chart, 4-stage ladder), and **`Predicted Targets`** (`forecaster_v1` top-3 ranked candidates with *"Estimate, not a guarantee"* and **`SHAP (TreeExplainer)`** or **`rule-based`** feature attributions).
+4. **Min 4–5 (Virtual Containment, Live Verification & Evaluation Ledger):** Click **`Contain alerted node`** (or forecasted target) -> confirm in-page modal. Observe the target screen enter `ISOLATED` (`HTTP 503` on new synthetic hits), click **`Verify containment`** (`GET /status` live proof), and inspect the **`Live Evaluation`** panel as hops complete (`HIT@1` / `HIT@3`, lead time, explicitly labelled `demo statistics (small n)`).
+5. **Min 5–6 (Restore, Provenance & Offline Science Recap):** Click **`Restore all`**, verify all endpoints return to `normal`, export CSV/JSON (`"provenance": "lab_generated"`), and optionally show **`Model Metrics`** + offline benchmark figures (`research/outputs/figures/`) contrasting the Bayes-optimal ceiling vs `forecaster_v1`.
 
 ### Quick Troubleshooting
 
 | Symptom | Likely Cause | Fix |
 | :--- | :--- | :--- |
-| `Endpoints online (0)` despite running `target.py` | Wrong `--engine` IP or Windows Firewall blocking TCP `8000` | Verify `http://<MAIN_PC_IP>:8000/health` from Device B; allow port `8000` inbound |
+| `Endpoints online (0)` despite running `target.py` | Wrong `--engine` IP or Windows Firewall blocking TCP `8000` | Verify `http://<MAIN_PC_IP>:8000/sim/ping` from Device B; allow port `8000` inbound |
 | `Probe Target` fails from Device C | Router AP/Client Isolation enabled or port `9001` blocked | Use phone hotspot without client isolation; allow port `9001` on Device B |
 | `sim socket: reconnecting` in header | Backend restarted or transient Wi-Fi drop | UI falls back automatically to 2 s REST polling on `/sim/state` and resyncs via `sim_snapshot` once reconnected |
 | Node shows `offline` on graph | Endpoint heartbeat absent > 10 s | Confirm `target.py` process is still running; heartbeat reconnects automatically |
+| Forecaster shows `Fallback active` pill | `models/forecaster_v1` missing or schema mismatch | Re-run `python research/reproduce.py` or inspect `/sim/state -> latest_forecast.fallback_reason` |
+
+### Examiner FAQ
+
+1. **Is this performing any real cyberattack, port scan, or host firewall modification?**  
+   No. Telemetry events sent to `POST /sim/ingest` are synthetic JSON records with integer port labels. Neither the engine nor the generator opens raw sockets toward reported ports, modifies OS firewalls, or executes commands from remote inputs. Containment (`isolated`) is purely virtual state synchronization across HTTP.
+2. **Why is this a Next-Target Forecaster rather than a generic IDS?**  
+   A traditional IDS emits isolated per-host alerts (`PORT_SCAN_PATTERN`, `HIGH_RATE_BURST`). CyberShield AI uses those alerts plus graph topology, vulnerability/criticality attributes, and behavioral stream features (`research/forecast/features.py`) to forecast a ranked distribution over the *most probable next node* before lateral progression continues.
+3. **Does the forecaster cheat by reading the attacker's planned path or the evaluation ledger?**  
+   No. Both static AST checks (`tools/check_no_leak.py`) and runtime byte-identity tests (`tests/test_s6_online_forecast.py`) enforce that forecasting modules have zero import or data path to `LiveEvaluator` (`sim_audit.db`) or the generator's route list (`attacker.py` never transmits future hops to the engine).
+4. **Why show offline synthetic campaign metrics alongside live demo statistics?**  
+   In a live 3–5 PC presentation, `n` (number of hops) is tiny (2–4), so live hit rates are explicitly labelled **`demo statistics (small n)`**. Rigorous model accuracy, calibration (Brier/ECE), ablations, and multi-seed 95% confidence intervals are measured offline across 5,000+ seeded campaigns (`research/outputs/`) alongside the random-control chance baseline and Bayes-optimal predictability ceiling.
+5. **Can offline offline/online feature extraction drift apart?**  
+   No. Both offline training/evaluation (`research/forecast/`) and live online inference (`backend/app/services/forecast_service.py`) import `extract_candidate_features` and `feature_schema.yaml` from the same `research/forecast/features.py` module, verified by deterministic golden parity tests.
+
+### SOC & Architecture Glossary
+
+| Term | Definition in CyberShield AI |
+| :--- | :--- |
+| **Synthetic Telemetry** | Rate-capped (`<= 2 req/s`, `<= 10 events/req`) JSON flow summaries sent to `POST /sim/ingest` for lab validation (`provenance: lab_generated`). |
+| **Alert Signature** | Rule or ML pattern detector over a 10 s sliding window per `(src_ip, dst_id)` (`PORT_SCAN_PATTERN` T1046, `HIGH_RATE_BURST` T1499, `MULTI_STAGE_SEQUENCE`). |
+| **Next-Node State Forecast** | Ranked distribution over uncompromised reachable assets produced by `forecaster_v1` (XGBoost ranker) or fallback Markov/heuristic baselines (*"Estimate, not a guarantee"*). |
+| **Containment (Virtual Isolation)** | Software state transition (`POST /sim/isolate/{id}` + `POST /control/isolate`) causing monitored endpoints to reject subsequent synthetic hits with `HTTP 503`. |
+| **Evaluation Ledger** | Write-only record of ground-truth hop starts (`POST /sim/eval/hop`) isolated from all forecasting modules and used solely by `LiveEvaluator`. |
+| **Monitored Endpoint** | Live companion FastAPI node (`target_app/target.py`) advertising `GET /status` (`sim_demo_victim: true`) and heartbeating every ~2 s to the central engine. |
 
 ### 4. Cloud / Hugging Face Space Deployment
 
