@@ -1,0 +1,301 @@
+{
+  "provenance": "lab_generated",
+  "overall": {
+    "num_campaigns": 5000,
+    "num_transitions": 17458,
+    "bayes_optimal_top1": {
+      "n": 17458,
+      "mean": 0.52853,
+      "ci95_low": 0.52112,
+      "ci95_high": 0.53593
+    },
+    "bayes_optimal_top3": {
+      "n": 17458,
+      "mean": 0.86442,
+      "ci95_low": 0.85934,
+      "ci95_high": 0.8695
+    },
+    "analytical_chance_top1": 0.3306,
+    "analytical_chance_top3": 0.75425
+  },
+  "predictable_policies_combined": {
+    "num_campaigns": 4272,
+    "num_transitions": 14922,
+    "bayes_optimal_top1": {
+      "n": 14922,
+      "mean": 0.56393,
+      "ci95_low": 0.55598,
+      "ci95_high": 0.57189
+    },
+    "bayes_optimal_top3": {
+      "n": 14922,
+      "mean": 0.88279,
+      "ci95_low": 0.87763,
+      "ci95_high": 0.88795
+    },
+    "analytical_chance_top1": 0.3303,
+    "analytical_chance_top3": 0.75384
+  },
+  "by_policy": {
+    "crit_seeking": {
+      "num_campaigns": 1137,
+      "num_transitions": 3991,
+      "bayes_optimal_top1": {
+        "n": 3991,
+        "mean": 0.63718,
+        "ci95_low": 0.62227,
+        "ci95_high": 0.6521
+      },
+      "bayes_optimal_top3": {
+        "n": 3991,
+        "mean": 0.91631,
+        "ci95_low": 0.90772,
+        "ci95_high": 0.9249
+      },
+      "analytical_chance_top1": 0.31577,
+      "analytical_chance_top3": 0.7307
+    },
+    "mixture": {
+      "num_campaigns": 720,
+      "num_transitions": 2485,
+      "bayes_optimal_top1": {
+        "n": 2485,
+        "mean": 0.47002,
+        "ci95_low": 0.4504,
+        "ci95_high": 0.48964
+      },
+      "bayes_optimal_top3": {
+        "n": 2485,
+        "mean": 0.82857,
+        "ci95_low": 0.81375,
+        "ci95_high": 0.84339
+      },
+      "analytical_chance_top1": 0.31517,
+      "analytical_chance_top3": 0.73705
+    },
+    "proximity_first": {
+      "num_campaigns": 1146,
+      "num_transitions": 3971,
+      "bayes_optimal_top1": {
+        "n": 3971,
+        "mean": 0.56887,
+        "ci95_low": 0.55347,
+        "ci95_high": 0.58428
+      },
+      "bayes_optimal_top3": {
+        "n": 3971,
+        "mean": 0.88794,
+        "ci95_low": 0.87813,
+        "ci95_high": 0.89775
+      },
+      "analytical_chance_top1": 0.34036,
+      "analytical_chance_top3": 0.77266
+    },
+    "uniform_random": {
+      "num_campaigns": 728,
+      "num_transitions": 2536,
+      "bayes_optimal_top1": {
+        "n": 2536,
+        "mean": 0.32019,
+        "ci95_low": 0.30203,
+        "ci95_high": 0.33835
+      },
+      "bayes_optimal_top3": {
+        "n": 2536,
+        "mean": 0.75631,
+        "ci95_low": 0.7396,
+        "ci95_high": 0.77302
+      },
+      "analytical_chance_top1": 0.33233,
+      "analytical_chance_top3": 0.75664
+    },
+    "vuln_greedy": {
+      "num_campaigns": 1269,
+      "num_transitions": 4475,
+      "bayes_optimal_top1": {
+        "n": 4475,
+        "mean": 0.54637,
+        "ci95_low": 0.53178,
+        "ci95_high": 0.56096
+      },
+      "bayes_optimal_top3": {
+        "n": 4475,
+        "mean": 0.87844,
+        "ci95_low": 0.86886,
+        "ci95_high": 0.88801
+      },
+      "analytical_chance_top1": 0.34274,
+      "analytical_chance_top3": 0.7671
+    }
+  },
+  "by_split": {
+    "chronological": {
+      "train": {
+        "num_campaigns": 3500,
+        "num_transitions": 12201,
+        "bayes_optimal_top1": {
+          "n": 12201,
+          "mean": 0.53176,
+          "ci95_low": 0.52291,
+          "ci95_high": 0.54061
+        },
+        "bayes_optimal_top3": {
+          "n": 12201,
+          "mean": 0.86321,
+          "ci95_low": 0.85711,
+          "ci95_high": 0.86931
+        },
+        "analytical_chance_top1": 0.32924,
+        "analytical_chance_top3": 0.75213
+      },
+      "val": {
+        "num_campaigns": 750,
+        "num_transitions": 2627,
+        "bayes_optimal_top1": {
+          "n": 2627,
+          "mean": 0.53255,
+          "ci95_low": 0.51347,
+          "ci95_high": 0.55163
+        },
+        "bayes_optimal_top3": {
+          "n": 2627,
+          "mean": 0.87324,
+          "ci95_low": 0.86052,
+          "ci95_high": 0.88596
+        },
+        "analytical_chance_top1": 0.33488,
+        "analytical_chance_top3": 0.7633
+      },
+      "test": {
+        "num_campaigns": 750,
+        "num_transitions": 2630,
+        "bayes_optimal_top1": {
+          "n": 2630,
+          "mean": 0.50951,
+          "ci95_low": 0.4904,
+          "ci95_high": 0.52861
+        },
+        "bayes_optimal_top3": {
+          "n": 2630,
+          "mean": 0.86122,
+          "ci95_low": 0.848,
+          "ci95_high": 0.87443
+        },
+        "analytical_chance_top1": 0.33259,
+        "analytical_chance_top3": 0.755
+      }
+    },
+    "unseen_topologies": {
+      "train": {
+        "num_campaigns": 3570,
+        "num_transitions": 12434,
+        "bayes_optimal_top1": {
+          "n": 12434,
+          "mean": 0.52952,
+          "ci95_low": 0.52074,
+          "ci95_high": 0.53829
+        },
+        "bayes_optimal_top3": {
+          "n": 12434,
+          "mean": 0.86288,
+          "ci95_low": 0.85683,
+          "ci95_high": 0.86892
+        },
+        "analytical_chance_top1": 0.33095,
+        "analytical_chance_top3": 0.75278
+      },
+      "val": {
+        "num_campaigns": 699,
+        "num_transitions": 2463,
+        "bayes_optimal_top1": {
+          "n": 2463,
+          "mean": 0.54649,
+          "ci95_low": 0.52683,
+          "ci95_high": 0.56615
+        },
+        "bayes_optimal_top3": {
+          "n": 2463,
+          "mean": 0.88145,
+          "ci95_low": 0.86868,
+          "ci95_high": 0.89421
+        },
+        "analytical_chance_top1": 0.35539,
+        "analytical_chance_top3": 0.77547
+      },
+      "test": {
+        "num_campaigns": 731,
+        "num_transitions": 2561,
+        "bayes_optimal_top1": {
+          "n": 2561,
+          "mean": 0.50644,
+          "ci95_low": 0.48708,
+          "ci95_high": 0.52581
+        },
+        "bayes_optimal_top3": {
+          "n": 2561,
+          "mean": 0.85553,
+          "ci95_low": 0.84191,
+          "ci95_high": 0.86914
+        },
+        "analytical_chance_top1": 0.30504,
+        "analytical_chance_top3": 0.74096
+      }
+    },
+    "unseen_policies": {
+      "train": {
+        "num_campaigns": 3525,
+        "num_transitions": 12307,
+        "bayes_optimal_top1": {
+          "n": 12307,
+          "mean": 0.54132,
+          "ci95_low": 0.53251,
+          "ci95_high": 0.55012
+        },
+        "bayes_optimal_top3": {
+          "n": 12307,
+          "mean": 0.87064,
+          "ci95_low": 0.86471,
+          "ci95_high": 0.87657
+        },
+        "analytical_chance_top1": 0.33244,
+        "analytical_chance_top3": 0.75619
+      },
+      "val": {
+        "num_campaigns": 755,
+        "num_transitions": 2666,
+        "bayes_optimal_top1": {
+          "n": 2666,
+          "mean": 0.52401,
+          "ci95_low": 0.50505,
+          "ci95_high": 0.54296
+        },
+        "bayes_optimal_top3": {
+          "n": 2666,
+          "mean": 0.86909,
+          "ci95_low": 0.85629,
+          "ci95_high": 0.8819
+        },
+        "analytical_chance_top1": 0.33648,
+        "analytical_chance_top3": 0.76132
+      },
+      "test": {
+        "num_campaigns": 720,
+        "num_transitions": 2485,
+        "bayes_optimal_top1": {
+          "n": 2485,
+          "mean": 0.47002,
+          "ci95_low": 0.4504,
+          "ci95_high": 0.48964
+        },
+        "bayes_optimal_top3": {
+          "n": 2485,
+          "mean": 0.82857,
+          "ci95_low": 0.81375,
+          "ci95_high": 0.84339
+        },
+        "analytical_chance_top1": 0.31517,
+        "analytical_chance_top3": 0.73705
+      }
+    }
+  }
+}
