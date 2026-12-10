@@ -10,6 +10,7 @@ from pathlib import Path as FsPath
 from fastapi import APIRouter, Path
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
+from backend.app.services.live_evaluator import EvalHopIn
 from backend.app.services.sim_bridge import (
     ConfigIn,
     IngestIn,
@@ -52,7 +53,7 @@ def sim_state() -> dict:
 
 @router.post("/config")
 def sim_config(req: ConfigIn) -> dict:
-    """Update forecast mode (markov | top_ranked | weighted_random) and auto_isolate flag."""
+    """Update forecast mode (forecaster_v1 | markov | top_ranked | weighted_random) and auto_isolate flag."""
     return get_sim_bridge().set_config(req)
 
 
@@ -120,3 +121,15 @@ def sim_dataset_card() -> PlainTextResponse:
         ),
         media_type="text/markdown",
     )
+
+
+@router.post("/eval/hop")
+def sim_eval_hop(req: EvalHopIn) -> dict:
+    """Write-only evaluation ledger entry emitted by generator at hop start (server-clock stamped)."""
+    return get_sim_bridge().record_eval_hop(req)
+
+
+@router.get("/eval/summary")
+def sim_eval_summary() -> dict:
+    """Return live small-n session evaluation summary joining prior forecasts to recorded hops."""
+    return get_sim_bridge().get_eval_summary()

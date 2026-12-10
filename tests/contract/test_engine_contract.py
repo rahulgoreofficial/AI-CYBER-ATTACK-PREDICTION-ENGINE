@@ -193,7 +193,7 @@ def test_engine_config_containment_verify_and_reset_contract(engine_env, target_
 
 
 def test_engine_lab_roster_and_planned_eval_hop(engine_env) -> None:
-    """Validate S1 /sim/lab/roster (no leakage of criticality/risk) while /sim/eval/hop stays 404 until S6."""
+    """Validate S1 /sim/lab/roster (no leakage of criticality/risk) and S6 /sim/eval/hop ledger endpoint."""
     _bridge, client, _router = engine_env
     assert client.post(
         "/sim/register",
@@ -214,7 +214,16 @@ def test_engine_lab_roster_and_planned_eval_hop(engine_env) -> None:
     for forbidden in ("criticality", "vulnerability", "dynamic_risk_score", "attack_probability"):
         assert forbidden not in item
 
-    assert client.post("/sim/eval/hop", json={}).status_code == 404
+    assert client.post("/sim/eval/hop", json={}).status_code == 422
+    hop_resp = client.post(
+        "/sim/eval/hop",
+        json={"campaign_id": "contract-c1", "from": "PC-ROSTER-01", "to": "WEB-SERVER-01"},
+    )
+    assert hop_resp.status_code == 200
+    hop_body = hop_resp.json()
+    assert hop_body["accepted"] is True
+    assert isinstance(hop_body["ts"], float)
+    assert hop_body["provenance"] == "lab_generated"
 
 
 def test_mock_engine_offline_fixture_contract(mock_engine_env) -> None:

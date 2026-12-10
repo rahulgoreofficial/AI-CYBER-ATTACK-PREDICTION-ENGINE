@@ -42,7 +42,7 @@ export default function LiveIncidentPage({ simState, refreshSimState, lastSynced
   }, []);
 
   const incident = simState?.incident || null;
-  const config = simState?.config || { mode: 'markov', auto_isolate: false };
+  const config = simState?.config || { mode: 'forecaster_v1', auto_isolate: false };
   const devices = simState?.devices || [];
   const auditRows = useMemo(() => simState?.audit || [], [simState]);
   const historyRows = simState?.history || [];
@@ -180,6 +180,30 @@ export default function LiveIncidentPage({ simState, refreshSimState, lastSynced
             <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
               3-Device Lab Control &amp; Next-Node State Forecast — virtual containment only, no real host firewall edits.
             </div>
+            {simState?.latest_forecast && (
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px', alignItems: 'center' }}>
+                <span className="sim-chip font-mono" style={{ fontSize: '0.68rem' }}>
+                  Model: {simState.latest_forecast.model_version}
+                </span>
+                <span className="sim-chip font-mono" style={{ fontSize: '0.68rem' }}>
+                  Attribution: {simState.latest_forecast.explanation_type === 'shap' ? 'SHAP' : 'rule-based'}
+                </span>
+                {simState.latest_forecast.fallback_used && (
+                  <span
+                    className="sim-chip font-mono"
+                    role="status"
+                    style={{
+                      fontSize: '0.68rem',
+                      borderColor: 'rgba(255, 176, 32, 0.55)',
+                      color: '#ffd47d',
+                      background: 'rgba(255, 176, 32, 0.1)',
+                    }}
+                  >
+                    ⚠ Fallback active: {simState.latest_forecast.fallback_reason || 'baseline scorer'}
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
             <span className="sim-source-notice">SYNTHETIC DATA - SIMULATION ONLY</span>
@@ -505,13 +529,23 @@ export default function LiveIncidentPage({ simState, refreshSimState, lastSynced
                 <span className="cyber-card__title-icon">🎯</span>
                 Next-Node State Forecast
               </div>
-              <div style={{ fontSize: '0.68rem', color: 'var(--sim-amber)', marginTop: '2px' }}>
-                Forecast, not a guarantee · synthetic lab transition score (not calibrated probability)
+              <div style={{ fontSize: '0.68rem', color: 'var(--sim-amber)', marginTop: '2px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span>Forecast, not a guarantee · synthetic lab transition score (not calibrated probability)</span>
+                {simState?.latest_forecast?.model_version && (
+                  <span className="sim-chip font-mono" style={{ fontSize: '0.64rem' }}>
+                    {simState.latest_forecast.model_version}
+                  </span>
+                )}
+                {simState?.latest_forecast?.fallback_used && (
+                  <span className="sim-badge sim-badge--predicted" title={simState.latest_forecast.fallback_reason || ''}>
+                    Fallback baseline active
+                  </span>
+                )}
               </div>
             </div>
             <select
               aria-label="Forecast method"
-              value={config.mode || 'markov'}
+              value={config.mode || 'forecaster_v1'}
               onChange={(e) => handleModeChange(e.target.value)}
               disabled={busyAction}
               style={{
@@ -523,6 +557,7 @@ export default function LiveIncidentPage({ simState, refreshSimState, lastSynced
                 fontSize: '0.74rem',
               }}
             >
+              <option value="forecaster_v1">ML Forecaster v1</option>
               <option value="markov">Markov Transition</option>
               <option value="top_ranked">Top-Ranked Risk</option>
               <option value="weighted_random">Weighted Random</option>
@@ -603,10 +638,30 @@ export default function LiveIncidentPage({ simState, refreshSimState, lastSynced
                   >
                     <span>{f.name}</span>
                     <span className="font-mono" style={{ color: 'var(--accent-pink)' }}>
-                      +{Number(f.value).toFixed(3)} ({f.contribution_pct}%)
+                      {Number(f.value) >= 0 ? '+' : ''}{Number(f.value).toFixed(3)} ({f.contribution_pct}%)
                     </span>
                   </div>
                 ))}
+              </div>
+            </div>
+          )}
+
+          {/* Live Evaluation Ledger Summary */}
+          {simState?.eval_summary && (
+            <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(11, 11, 20, 0.72)', border: '1px solid var(--border-subtle)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
+                <span style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
+                  Live Evaluation Ledger
+                </span>
+                <span className="sim-chip font-mono" style={{ fontSize: '0.65rem' }}>
+                  {simState.eval_summary.label || 'demo statistics (small n)'}
+                </span>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', fontSize: '0.74rem' }}>
+                <div>Hops: <span className="font-mono">{simState.eval_summary.evaluated_hops ?? 0}/{simState.eval_summary.total_hops ?? 0}</span></div>
+                <div>Hit@1: <span className="font-mono">{simState.eval_summary.hit_at_1_rate != null ? `${(simState.eval_summary.hit_at_1_rate * 100).toFixed(1)}%` : '—'}</span></div>
+                <div>Hit@3: <span className="font-mono">{simState.eval_summary.hit_at_3_rate != null ? `${(simState.eval_summary.hit_at_3_rate * 100).toFixed(1)}%` : '—'}</span></div>
+                <div>Mean Lead: <span className="font-mono">{simState.eval_summary.mean_lead_time_s != null ? `${simState.eval_summary.mean_lead_time_s}s` : '—'}</span></div>
               </div>
             </div>
           )}

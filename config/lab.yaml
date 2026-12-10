@@ -99,8 +99,9 @@ lifecycle:
   control_push_timeout_s: 2.0
 
 forecast:
-  default_mode: "markov"
+  default_mode: "forecaster_v1"
   valid_modes:
+    - "forecaster_v1"
     - "top_ranked"
     - "weighted_random"
     - "markov"

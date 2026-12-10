@@ -37,12 +37,14 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 import requests
 
 from backend.app.services.data_loader import get_data_store
+from backend.app.services.forecast_service import DEFAULT_FORECASTER_DIR, ForecastService
 from backend.app.services.lab_config import (
     classify_ip_warning,
     detect_ip_toward,
     enumerate_lan_ips,
     load_lab_config,
 )
+from backend.app.services.live_evaluator import EvalHopIn, LiveEvaluator
 from backend.app.services.prediction_service import (
     DEFAULT_WEIGHTS,
     calculate_device_dynamic_risk,
@@ -65,7 +67,7 @@ TOPOLOGY_CONFIG_PATH = PROJECT_ROOT / "config" / "sim_topology.json"
 AUDIT_DB_PATH = PROJECT_ROOT / "data" / "sim_audit.db"
 DETECTOR_MODEL_DIR = PROJECT_ROOT / "models" / "detector_v1"
 
-VALID_MODES = {"top_ranked", "weighted_random", "markov"}
+VALID_MODES = {"forecaster_v1", "top_ranked", "weighted_random", "markov"}
 VALID_STATES = {"normal", "under_attack", "predicted", "isolated"}
 
 ROLE_DEFAULTS: dict[str, tuple[float, float]] = {
@@ -273,6 +275,8 @@ class SimBridge:
         db_path: Path = AUDIT_DB_PATH,
         topology_path: Path = TOPOLOGY_CONFIG_PATH,
         rng_seed: Optional[int] = None,
+        forecaster_dir: Optional[Path | str] = DEFAULT_FORECASTER_DIR,
+        disable_eval_ledger: bool = False,
     ) -> None:
         self._lock = threading.RLock()
         self._db_path = db_path
@@ -340,10 +344,17 @@ class SimBridge:
                 self._window_detector = WindowDetectorModel.load(DETECTOR_MODEL_DIR, allow_pickle_iforest=use_xgb)
             except Exception as exc:
                 logger.warning("Failed loading ML window detector from %s: %s", DETECTOR_MODEL_DIR, exc)
+
+        self._forecast_service = ForecastService(model_dir=forecaster_dir)
+        self._evaluator = LiveEvaluator(db_path=self._db_path, disabled=disable_eval_ledger)
+        self._forecast_timeline: list[dict[str, Any]] = []
+        self._latest_forecast: Optional[dict[str, Any]] = None
+        self._active_forecast_factors: dict[str, dict[str, Any]] = {}
         self._telemetry_recent: list[dict[str, Any]] = []
         self._telemetry_batch: list[dict[str, Any]] = []
         self._telemetry_rate_stamps: deque[float] = deque(maxlen=120)
         self._last_telemetry_flush_mono: float = 0.0
+        self._last_forecast_refresh_mono: float = 0.0
         self._last_telemetry_wall: Optional[float] = None
         self._lan_ips: list[str] = enumerate_lan_ips()
         adv_ip = eng_cfg.get("advertise_ip")
@@ -773,6 +784,7 @@ class SimBridge:
         attacked_id: str,
         intensity: float,
         markov_prob: float = 0.0,
+        ml_entry: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         """
         Compute multi-factor risk for a candidate node using the EXISTING Dynamic Risk Engine
@@ -787,7 +799,7 @@ class SimBridge:
 
         now_mono = time.monotonic()
         anom_boost = self._decayed_boost_locked(cid, now_mono)
-        likelihood = round(min(1.0, prox * intensity), 4)
+        likelihood = round(min(1.0, float(ml_entry["probability"]) if ml_entry else (prox * intensity)), 4)
         anomaly_input = round(min(1.0, max(anom_boost, prox * intensity * 0.65)), 4)
         exposure = self._compute_exposure_locked(cid)
         recency = self._node_recency.get(cid, 0.5)
@@ -804,40 +816,63 @@ class SimBridge:
             recency_score=recency,
         )
 
-        # Rule-based factor breakdown (never mislabelled as Tree SHAP)
-        w = DEFAULT_WEIGHTS
-        factors = [
-            {
-                "name": "Proximity x intensity (likelihood)",
-                "value": round(w["w_prob"] * likelihood, 4),
-                "direction": "increases_risk",
-                "contribution_pct": round((w["w_prob"] * likelihood / max(dyn["dynamic_risk_score"], 1e-4)) * 100, 1),
-            },
-            {
-                "name": "Dynamic anomaly bump (neighbour propagation)",
-                "value": round(w["w_anom"] * anomaly_input, 4),
-                "direction": "increases_risk",
-                "contribution_pct": round((w["w_anom"] * anomaly_input / max(dyn["dynamic_risk_score"], 1e-4)) * 100, 1),
-            },
-            {
-                "name": "Asset criticality",
-                "value": round(w["w_crit"] * dyn["asset_criticality"], 4),
-                "direction": "increases_risk",
-                "contribution_pct": round((w["w_crit"] * dyn["asset_criticality"] / max(dyn["dynamic_risk_score"], 1e-4)) * 100, 1),
-            },
-            {
-                "name": "Graph topology exposure",
-                "value": round(w["w_expo"] * exposure, 4),
-                "direction": "increases_risk",
-                "contribution_pct": round((w["w_expo"] * exposure / max(dyn["dynamic_risk_score"], 1e-4)) * 100, 1),
-            },
-            {
-                "name": "Vulnerability baseline",
-                "value": round(w["w_vuln"] * dyn["vulnerability_score"], 4),
-                "direction": "increases_risk",
-                "contribution_pct": round((w["w_vuln"] * dyn["vulnerability_score"] / max(dyn["dynamic_risk_score"], 1e-4)) * 100, 1),
-            },
-        ]
+        # Use Tree SHAP factors ONLY when ForecastService actually executed TreeExplainer; otherwise rule_based
+        if ml_entry and ml_entry.get("explanation_type") == "shap" and ml_entry.get("factors"):
+            factors = list(ml_entry["factors"])
+            expl_type = "shap"
+            r_path = "trained_model"
+        else:
+            w = DEFAULT_WEIGHTS
+            v_prob = round(w["w_prob"] * likelihood, 4)
+            v_anom = round(w["w_anom"] * anomaly_input, 4)
+            v_crit = round(w["w_crit"] * dyn["asset_criticality"], 4)
+            v_expo = round(w["w_expo"] * exposure, 4)
+            v_vuln = round(w["w_vuln"] * dyn["vulnerability_score"], 4)
+            denom = max(dyn["dynamic_risk_score"], 1e-4)
+            factors = [
+                {
+                    "name": "Proximity x intensity (likelihood)",
+                    "value": v_prob,
+                    "shap_value": v_prob,
+                    "importance": abs(v_prob),
+                    "direction": "increases_risk",
+                    "contribution_pct": round((v_prob / denom) * 100, 1),
+                },
+                {
+                    "name": "Dynamic anomaly bump (neighbour propagation)",
+                    "value": v_anom,
+                    "shap_value": v_anom,
+                    "importance": abs(v_anom),
+                    "direction": "increases_risk",
+                    "contribution_pct": round((v_anom / denom) * 100, 1),
+                },
+                {
+                    "name": "Asset criticality",
+                    "value": v_crit,
+                    "shap_value": v_crit,
+                    "importance": abs(v_crit),
+                    "direction": "increases_risk",
+                    "contribution_pct": round((v_crit / denom) * 100, 1),
+                },
+                {
+                    "name": "Graph topology exposure",
+                    "value": v_expo,
+                    "shap_value": v_expo,
+                    "importance": abs(v_expo),
+                    "direction": "increases_risk",
+                    "contribution_pct": round((v_expo / denom) * 100, 1),
+                },
+                {
+                    "name": "Vulnerability baseline",
+                    "value": v_vuln,
+                    "shap_value": v_vuln,
+                    "importance": abs(v_vuln),
+                    "direction": "increases_risk",
+                    "contribution_pct": round((v_vuln / denom) * 100, 1),
+                },
+            ]
+            expl_type = "rule_based"
+            r_path = "trained_model" if (ml_entry and not self._forecast_service.fallback_used) else "rule_based"
 
         return {
             "id": cid,
@@ -847,19 +882,24 @@ class SimBridge:
             "proximity": round(prox, 3),
             "likelihood": likelihood,
             "markov_prob": round(markov_prob, 4),
+            "ml_prob": round(float(ml_entry["probability"]), 4) if ml_entry else None,
             "anomaly_score": anomaly_input,
             "criticality": dyn["asset_criticality"],
             "vulnerability": dyn["vulnerability_score"],
             "topology_exposure": exposure,
             "risk": dyn["dynamic_risk_score"],
             "risk_level": dyn["risk_level"],
-            "risk_path": "rule_based",
-            "explanation_type": "rule_based",
+            "risk_path": r_path,
+            "explanation_type": expl_type,
             "factors": factors,
         }
 
     def _active_risk_path_locked(self) -> str:
-        return "trained_model" if self._trained_risk_scorer is not None else "rule_based"
+        if self._trained_risk_scorer is not None:
+            return "trained_model"
+        if not self._forecast_service.fallback_used and self._forecast_service.loaded:
+            return "trained_model"
+        return "rule_based"
 
     def extract_candidate_features_live_locked(
         self,
@@ -919,6 +959,37 @@ class SimBridge:
             return [], None, []
 
         cand_ids = [c["id"] for c in candidates]
+        # Build online-only topology graph (offline endpoints strictly excluded)
+        online_ids = {d["id"] for d in self._devices.values() if self._is_online_locked(d, now_wall)}
+        online_ids.add(attacked_id)
+        nodes_meta = {
+            nid: {
+                "id": nid,
+                "role": self._devices[nid].get("role", "workstation"),
+                "zone": self._devices[nid].get("zone") or self._devices[nid].get("role", "workstation"),
+                "criticality": float(self._devices[nid].get("criticality", 0.5)),
+                "vulnerability": float(self._devices[nid].get("vulnerability", 0.4)),
+                "exposure": self._compute_exposure_locked(nid),
+                "ip": self._devices[nid].get("ip", ""),
+            }
+            for nid in online_ids
+            if nid in self._devices
+        }
+        active_edges = [
+            e for e in self._build_edges_locked()
+            if e.get("source") in nodes_meta and e.get("target") in nodes_meta
+        ]
+        fc = self._forecast_service.predict(
+            nodes_meta,
+            active_edges,
+            attacked_id,
+            cand_ids,
+            list(self._telemetry_recent),
+            decision_ts=now_wall,
+            top_k=5,
+        )
+        fc_map = {c["id"]: c for c in fc["candidates"]}
+
         feat_mat, feat_cols = self.extract_candidate_features_live_locked(attacked_id, cand_ids, decision_ts=now_wall)
         feat_by_id = {cid: feat_mat[i] for i, cid in enumerate(cand_ids)}
 
@@ -932,13 +1003,24 @@ class SimBridge:
         )
 
         rows: list[dict[str, Any]] = []
+        self._active_forecast_factors.clear()
         for cand in candidates:
             cid = cand["id"]
             m_prob = float(start_dist.get(cid, 0.0))
-            row = self.compute_risk(cand, attacked_id, intensity, markov_prob=m_prob)
+            ml_entry = fc_map.get(cid)
+            row = self.compute_risk(cand, attacked_id, intensity, markov_prob=m_prob, ml_entry=ml_entry)
             row["feature_schema_version"] = FEATURE_SCHEMA_VERSION
+            row["model_version"] = fc["model_version"]
+            row["fallback_used"] = fc["fallback_used"]
+            row["fallback_reason"] = fc["fallback_reason"]
             row["shared_features"] = {
                 feat_cols[j]: round(float(feat_by_id[cid][j]), 5) for j in range(len(feat_cols))
+            }
+            self._active_forecast_factors[cid] = {
+                "explanation_type": row["explanation_type"],
+                "factors": row["factors"],
+                "attack_probability": row["likelihood"],
+                "model_version": fc["model_version"],
             }
             rows.append(row)
 
@@ -951,8 +1033,8 @@ class SimBridge:
             top = rows[:3]
             weights = [max(0.01, float(r["risk"])) for r in top]
             chosen = self._rng.choices(top, weights=weights, k=1)[0] if top else None
-        else:  # top_ranked
-            rows.sort(key=lambda r: (r["risk"], r["markov_prob"], r["id"]), reverse=True)
+        else:  # top_ranked or forecaster_v1
+            rows.sort(key=lambda r: ((r.get("ml_prob") if r.get("ml_prob") is not None else r["risk"]), r["risk"], r["markov_prob"], r["id"]), reverse=True)
             chosen = rows[0] if rows else None
 
         top_3 = [
@@ -961,14 +1043,47 @@ class SimBridge:
                 "name": r["name"],
                 "role": r["role"],
                 "virtual": r["virtual"],
-                "probability": r["markov_prob"] if mode == "markov" else r["risk"],
+                "probability": (
+                    r["ml_prob"]
+                    if (r.get("ml_prob") is not None and mode in ("forecaster_v1", "top_ranked"))
+                    else (r["markov_prob"] if mode == "markov" else r["risk"])
+                ),
                 "markov_prob": r["markov_prob"],
+                "ml_prob": r.get("ml_prob"),
                 "risk": r["risk"],
-                "method": mode,
+                "method": fc["method"] if mode in ("forecaster_v1", "top_ranked") else mode,
+                "model_version": fc["model_version"],
+                "fallback_used": fc["fallback_used"],
                 "explanation_type": r["explanation_type"],
             }
             for r in rows[:3]
         ]
+
+        inc_id_ref = self._incident["id"] if self._incident else None
+        camp_id_ref = self._incident.get("campaign_id") if self._incident else None
+        timeline_entry = {
+            "ts": now_wall,
+            "incident_id": inc_id_ref,
+            "campaign_id": camp_id_ref,
+            "attacked_id": attacked_id,
+            "model_version": fc["model_version"],
+            "schema_version": fc["schema_version"],
+            "method": fc["method"],
+            "explanation_type": fc["explanation_type"],
+            "fallback_used": fc["fallback_used"],
+            "fallback_reason": fc["fallback_reason"],
+            "latency_ms": fc["latency_ms"],
+            "candidates": [
+                {"id": r["id"], "rank": i + 1, "probability": r.get("ml_prob") if r.get("ml_prob") is not None else r["risk"], "risk": r["risk"]}
+                for i, r in enumerate(rows)
+            ],
+            "top_k": top_3,
+        }
+        self._latest_forecast = timeline_entry
+        self._forecast_timeline.append(timeline_entry)
+        if len(self._forecast_timeline) > 100:
+            self._forecast_timeline = self._forecast_timeline[-100:]
+
         return rows, chosen, top_3
 
     def _refresh_forecast_on_topology_change_locked(self) -> None:
@@ -998,6 +1113,12 @@ class SimBridge:
             "ranking": rows[:5],
             "risk_path": self._active_risk_path_locked(),
         })
+        if self._latest_forecast:
+            self._emit_locked("forecast_update", {
+                "incident_id": inc["id"],
+                "attacked_id": attacked_id,
+                "forecast": dict(self._latest_forecast),
+            })
 
     # ── Outbound Endpoint Control & Verification ─────────────────────────────
 
@@ -1100,6 +1221,8 @@ class SimBridge:
                 self._emit_locked("campaign_update", {"campaign": dict(camp)})
         self._emit_locked("sim_incident_closed", {"incident_id": inc["id"], "reason": reason, "incident": inc})
         self._incident = None
+        self._latest_forecast = None
+        self._active_forecast_factors.clear()
 
     def restore_all(self, actor: str = "analyst") -> dict[str, Any]:
         push_targets: list[dict[str, Any]] = []
@@ -1154,7 +1277,12 @@ class SimBridge:
             self._ml_window_scores.clear()
             self._campaigns.clear()
             self._latest_incident_properties = None
+            self._forecast_timeline.clear()
+            self._latest_forecast = None
+            self._active_forecast_factors.clear()
+            self._evaluator.reset_session()
             self._telemetry_rate_stamps.clear()
+            self._last_forecast_refresh_mono = 0.0
             self._last_telemetry_wall = None
             if self._incident:
                 self._close_incident_locked("reset")
@@ -1379,9 +1507,11 @@ class SimBridge:
             if is_new:
                 self._append_audit_locked("endpoint", "register", req.id, "online", f"Monitored Endpoint joined: {req.id} ({req.role}) at {d['ip']}")
                 self._emit_locked("sim_node_state", {"device_id": req.id, "state": d["status"], "online": True, "joined": True})
+                self._emit_locked("roster_update", {"roster": self._build_roster_locked(now_wall)})
             elif was_offline:
                 self._append_audit_locked("endpoint", "reconnect", req.id, "online", f"Monitored Endpoint reconnected: {req.id}")
                 self._emit_locked("sim_node_state", {"device_id": req.id, "state": d["status"], "online": True})
+                self._emit_locked("roster_update", {"roster": self._build_roster_locked(now_wall)})
 
             state_out = str(d["status"])
 
@@ -1446,8 +1576,20 @@ class SimBridge:
                 if self._incident and self._incident.get("victim") == ev.dst_id:
                     self._incident["last_activity_mono"] = now_mono
 
+            prev_fc_ts = self._latest_forecast.get("ts") if self._latest_forecast else None
             for key in touched:
                 self._evaluate_window_locked(key, now_wall, now_mono)
+
+            cur_fc_ts = self._latest_forecast.get("ts") if self._latest_forecast else None
+            if (
+                touched
+                and self._incident
+                and self._incident.get("lifecycle") != "closed"
+                and cur_fc_ts == prev_fc_ts
+                and (now_mono - self._last_forecast_refresh_mono) >= 0.35
+            ):
+                self._refresh_forecast_on_topology_change_locked()
+                self._last_forecast_refresh_mono = now_mono
 
             return {"accepted": len(req.events)}
 
@@ -1675,6 +1817,7 @@ class SimBridge:
         self._emit_locked("campaign_update", {"campaign": dict(camp)})
 
         if chosen:
+            self._last_forecast_refresh_mono = now_mono
             self._append_audit_locked(
                 "forecast",
                 "predict",
@@ -1691,6 +1834,14 @@ class SimBridge:
                 "ranking": rows[:5],
                 "risk_path": self._active_risk_path_locked(),
             })
+            if self._latest_forecast:
+                self._latest_forecast["incident_id"] = inc_id
+                self._latest_forecast["campaign_id"] = camp["campaign_id"]
+                self._emit_locked("forecast_update", {
+                    "incident_id": inc_id,
+                    "attacked_id": dst,
+                    "forecast": dict(self._latest_forecast),
+                })
 
             if self.config.get("auto_isolate"):
                 self.isolate_device(chosen["id"], actor="auto_contain")
@@ -1728,6 +1879,7 @@ class SimBridge:
                         dev["status"] = "normal"
                     self._append_audit_locked("heartbeat", "offline", dev["id"], "offline", f"Endpoint {dev['id']} heartbeat timed out (> {self.config['stale_after_s']}s)")
                     self._emit_locked("sim_node_state", {"device_id": dev["id"], "state": dev["status"], "online": False})
+                    self._emit_locked("roster_update", {"roster": self._build_roster_locked(now_wall)})
                     if predicted_id == dev["id"]:
                         forecast_needs_refresh = True
                 elif is_on and dev.get("url") and dev["id"] not in self._reachback_in_flight:
@@ -1907,7 +2059,36 @@ class SimBridge:
                 "scorer_mode": "xgboost+iforest" if (self._window_detector and self._window_detector.xgb_clf is not None) else "portable_surrogate",
                 "latest_scores": {f"{k[0]}->{k[1]}": v for k, v in list(self._ml_window_scores.items())[-10:]},
             },
+            "roster": self._build_roster_locked(now_wall),
+            "latest_forecast": dict(self._latest_forecast) if self._latest_forecast else None,
+            "forecast_timeline": list(self._forecast_timeline[-30:]),
+            "eval_summary": self._evaluator.get_summary(),
         }
+
+    def _build_roster_locked(self, now_wall: Optional[float] = None) -> list[dict[str, Any]]:
+        ref = now_wall if now_wall is not None else time.time()
+        roster: list[dict[str, Any]] = []
+        for d in self._devices.values():
+            if d.get("virtual") or not d.get("url"):
+                continue
+            if not self._is_online_locked(d, ref):
+                continue
+            roster.append({
+                "id": d["id"],
+                "name": d["name"],
+                "role": d["role"],
+                "url": d["url"],
+                "ip": d.get("ip") or "127.0.0.1",
+                "last_seen": d.get("last_seen"),
+                "online": True,
+                "reachable_from_engine": d.get("reachable_from_engine"),
+                "reach_error": d.get("reach_error"),
+                "reach_warning": d.get("reach_warning"),
+                "reach_rtt_ms": d.get("reach_rtt_ms"),
+                "reach_checked_at": d.get("reach_checked_at"),
+            })
+        roster.sort(key=lambda r: str(r["id"]))
+        return roster
 
     def get_lab_roster(self) -> list[dict[str, Any]]:
         """
@@ -1916,28 +2097,32 @@ class SimBridge:
         """
         now_wall = time.time()
         with self._lock:
-            roster: list[dict[str, Any]] = []
-            for d in self._devices.values():
-                if d.get("virtual") or not d.get("url"):
-                    continue
-                if not self._is_online_locked(d, now_wall):
-                    continue
-                roster.append({
-                    "id": d["id"],
-                    "name": d["name"],
-                    "role": d["role"],
-                    "url": d["url"],
-                    "ip": d.get("ip") or "127.0.0.1",
-                    "last_seen": d.get("last_seen"),
-                    "online": True,
-                    "reachable_from_engine": d.get("reachable_from_engine"),
-                    "reach_error": d.get("reach_error"),
-                    "reach_warning": d.get("reach_warning"),
-                    "reach_rtt_ms": d.get("reach_rtt_ms"),
-                    "reach_checked_at": d.get("reach_checked_at"),
-                })
-            roster.sort(key=lambda r: str(r["id"]))
-            return roster
+            return self._build_roster_locked(now_wall)
+
+    def record_eval_hop(self, req: EvalHopIn) -> dict[str, Any]:
+        """Stamp incoming hop start with server clock and evaluate against past forecasts."""
+        with self._lock:
+            res = self._evaluator.record_hop(
+                req.campaign_id,
+                req.from_id,
+                req.to_id,
+                list(self._forecast_timeline),
+            )
+            summary = self._evaluator.get_summary()
+            if not self._evaluator.disabled:
+                self._append_audit_locked(
+                    "eval_ledger",
+                    "eval_hop",
+                    req.to_id,
+                    f"rank={res.get('rank')}",
+                    f"Hop {req.from_id} -> {req.to_id} ({req.campaign_id}): hit@1={res.get('hit_at_1')} hit@3={res.get('hit_at_3')}",
+                )
+            self._emit_locked("forecast_evaluated", {"entry": res, "summary": summary})
+            return res
+
+    def get_eval_summary(self) -> dict[str, Any]:
+        with self._lock:
+            return self._evaluator.get_summary()
 
     def get_ping_info(self) -> dict[str, Any]:
         """Return lightweight /sim/ping preflight response."""
@@ -2086,40 +2271,67 @@ class SimBridge:
                     expl["explanation_type"] = "shap"
                     return expl
 
-            inc = self._incident
-            attacked_id = inc["victim"] if inc else device_id
-            intensity = float(inc.get("intensity", 0.5)) if inc else 0.3
-            scored = self.compute_risk(dev, attacked_id, intensity)
+            active_cached = self._active_forecast_factors.get(device_id)
+            if active_cached is not None:
+                top_features = [
+                    {
+                        "name": f["name"],
+                        "value": float(f.get("value", 0.0)),
+                        "shap_value": float(f.get("shap_value", f.get("value", 0.0))),
+                        "direction": f.get("direction", "increases_risk"),
+                        "contribution_pct": float(f.get("contribution_pct", 0.0)),
+                        "importance": float(f.get("importance", abs(float(f.get("value", 0.0))))),
+                    }
+                    for f in active_cached["factors"]
+                ]
+                expl_type = str(active_cached["explanation_type"])
+                atk_prob = float(active_cached["attack_probability"])
+            else:
+                inc = self._incident
+                attacked_id = inc["victim"] if inc else device_id
+                intensity = float(inc.get("intensity", 0.5)) if inc else 0.3
+                scored = self.compute_risk(dev, attacked_id, intensity)
+                expl_type = str(scored["explanation_type"])
+                atk_prob = float(scored["likelihood"])
+                top_features = [
+                    {
+                        "name": f["name"],
+                        "value": f["value"],
+                        "shap_value": f["value"],
+                        "direction": f["direction"],
+                        "contribution_pct": f["contribution_pct"],
+                        "importance": abs(f["value"]),
+                    }
+                    for f in scored["factors"]
+                ]
 
-            top_features = [
+            sorted_imp = sorted(
+                top_features,
+                key=lambda item: abs(float(item.get("shap_value", item.get("value", 0.0)))),
+                reverse=True,
+            )
+            global_importance = [
                 {
-                    "name": f["name"],
-                    "value": f["value"],
-                    "shap_value": f["value"],
-                    "direction": f["direction"],
-                    "contribution_pct": f["contribution_pct"],
-                    "importance": abs(f["value"]),
+                    "rank": r_idx,
+                    "feature": item["name"],
+                    "mean_abs_shap": round(abs(float(item.get("shap_value", item.get("value", 0.0)))), 4),
+                    "importance": round(abs(float(item.get("shap_value", item.get("value", 0.0)))), 4),
                 }
-                for f in scored["factors"]
+                for r_idx, item in enumerate(sorted_imp, start=1)
             ]
             return {
                 "device_id": device_id,
-                "explanation_type": "rule_based",
+                "explanation_type": expl_type,
                 "explanations": [
                     {
                         "device_id": device_id,
                         "window_id": None,
-                        "attack_probability": scored["likelihood"],
+                        "attack_probability": atk_prob,
                         "base_value": 0.05,
                         "top_features": top_features,
                     }
                 ],
-                "global_importance": [
-                    {"rank": 1, "feature": "Proximity x Intensity", "mean_abs_shap": 0.40, "importance": 0.40},
-                    {"rank": 2, "feature": "Asset Criticality", "mean_abs_shap": 0.25, "importance": 0.25},
-                    {"rank": 3, "feature": "Anomaly Score Bump", "mean_abs_shap": 0.15, "importance": 0.15},
-                    {"rank": 4, "feature": "Topology Exposure", "mean_abs_shap": 0.15, "importance": 0.15},
-                ],
+                "global_importance": global_importance,
             }
 
     def get_lab_attack_path(self, device_id: str) -> dict[str, Any]:

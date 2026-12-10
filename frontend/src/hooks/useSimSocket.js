@@ -72,7 +72,16 @@ export function useSimSocket() {
           return;
         }
 
-        if (!type || !type.startsWith('sim_')) return;
+        if (!type) return;
+
+        const isSimEnvelope =
+          type.startsWith('sim_') ||
+          type === 'campaign_update' ||
+          type === 'incident_properties' ||
+          type === 'forecast_update' ||
+          type === 'forecast_evaluated' ||
+          type === 'roster_update';
+        if (!isSimEnvelope) return;
 
         // Authoritative snapshot (initial connect, reconnect after server restart, gap recovery, or reset)
         if (type === 'sim_snapshot') {
@@ -184,6 +193,40 @@ export function useSimSocket() {
 
         if (type === 'sim_incident_closed') {
           refreshSimState();
+          return;
+        }
+
+        if (type === 'campaign_update' && msg.campaign) {
+          setSimState((prev) => {
+            if (!prev) return prev;
+            const prevList = Array.isArray(prev.campaigns) ? prev.campaigns : [];
+            const filtered = prevList.filter((c) => c.src_ip !== msg.campaign.src_ip);
+            return { ...prev, seq: msgSeq ?? prev.seq, campaigns: [...filtered, msg.campaign] };
+          });
+          return;
+        }
+
+        if (type === 'incident_properties' && msg.properties) {
+          setSimState((prev) => (prev ? { ...prev, seq: msgSeq ?? prev.seq, incident_properties: msg.properties } : prev));
+          return;
+        }
+
+        if (type === 'forecast_update' && msg.forecast) {
+          setSimState((prev) => {
+            if (!prev) return prev;
+            const tl = [...(prev.forecast_timeline || []), msg.forecast].slice(-30);
+            return { ...prev, seq: msgSeq ?? prev.seq, latest_forecast: msg.forecast, forecast_timeline: tl };
+          });
+          return;
+        }
+
+        if (type === 'forecast_evaluated' && msg.summary) {
+          setSimState((prev) => (prev ? { ...prev, seq: msgSeq ?? prev.seq, eval_summary: msg.summary } : prev));
+          return;
+        }
+
+        if (type === 'roster_update' && Array.isArray(msg.roster)) {
+          setSimState((prev) => (prev ? { ...prev, seq: msgSeq ?? prev.seq, roster: msg.roster } : prev));
         }
       },
       (status) => {
