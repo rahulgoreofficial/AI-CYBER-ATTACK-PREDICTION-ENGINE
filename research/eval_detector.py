@@ -393,6 +393,7 @@ def main() -> None:
     ax2.legend(facecolor="#141428", edgecolor="#2e2e4a", fontsize=8)
     fig.tight_layout()
     fig.savefig(fig_dir / "fig6_detector_roc_pr.png")
+    fig.savefig(fig_dir / "fig6_detector_roc_pr.pdf")
     plt.close(fig)
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.6), dpi=150)
@@ -421,6 +422,7 @@ def main() -> None:
     ax2.legend(facecolor="#141428", edgecolor="#2e2e4a", fontsize=8)
     fig.tight_layout()
     fig.savefig(fig_dir / "fig7_detector_delay_and_metrics.png")
+    fig.savefig(fig_dir / "fig7_detector_delay_and_metrics.pdf")
     plt.close(fig)
 
     print(json.dumps(eval_out, indent=2))

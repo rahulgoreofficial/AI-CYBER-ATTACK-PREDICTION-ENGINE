@@ -1,0 +1,25 @@
+{
+  "total_runs": 10,
+  "passed": 10,
+  "failed": 0,
+  "csv_path": "C:\\EDI\\Sem 3\\antitry1\\tests\\logs\\s11\\rehearsal_10runs.csv",
+  "detection_latency_s": {
+    "n": 10,
+    "min": 3.6581,
+    "median": 3.7185,
+    "max": 3.7999
+  },
+  "forecast_lead_time_s": {
+    "n": 10,
+    "min": 0.4912,
+    "median": 0.5089,
+    "max": 0.5384
+  },
+  "containment_time_s": {
+    "n": 10,
+    "min": 0.0329,
+    "median": 0.1402,
+    "max": 0.1572
+  },
+  "failures": []
+}

@@ -85,6 +85,7 @@ def make_all_figures(summary_path: Path, fig_dir: Path) -> list[str]:
     fig.tight_layout()
     p1 = fig_dir / "fig1_model_comparison_ci.png"
     fig.savefig(p1)
+    fig.savefig(fig_dir / "fig1_model_comparison_ci.pdf")
     plt.close(fig)
     generated.append(str(p1))
 
@@ -113,6 +114,7 @@ def make_all_figures(summary_path: Path, fig_dir: Path) -> list[str]:
     fig.tight_layout()
     p2 = fig_dir / "fig2_policy_stratified_vs_ceiling.png"
     fig.savefig(p2)
+    fig.savefig(fig_dir / "fig2_policy_stratified_vs_ceiling.pdf")
     plt.close(fig)
     generated.append(str(p2))
 
@@ -135,6 +137,7 @@ def make_all_figures(summary_path: Path, fig_dir: Path) -> list[str]:
     fig.tight_layout()
     p3 = fig_dir / "fig3_calibration_reliability.png"
     fig.savefig(p3)
+    fig.savefig(fig_dir / "fig3_calibration_reliability.pdf")
     plt.close(fig)
     generated.append(str(p3))
 
@@ -169,6 +172,7 @@ def make_all_figures(summary_path: Path, fig_dir: Path) -> list[str]:
     fig.tight_layout()
     p4 = fig_dir / "fig4_ablations_and_robustness.png"
     fig.savefig(p4)
+    fig.savefig(fig_dir / "fig4_ablations_and_robustness.pdf")
     plt.close(fig)
     generated.append(str(p4))
 
@@ -203,6 +207,7 @@ def make_all_figures(summary_path: Path, fig_dir: Path) -> list[str]:
     fig.tight_layout()
     p5 = fig_dir / "fig5_sensitivity_size_and_temp.png"
     fig.savefig(p5)
+    fig.savefig(fig_dir / "fig5_sensitivity_size_and_temp.pdf")
     plt.close(fig)
     generated.append(str(p5))
 
