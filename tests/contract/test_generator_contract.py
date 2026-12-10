@@ -3,8 +3,21 @@
 from __future__ import annotations
 
 import json
+import time
 
-from conftest import poll_until
+
+def _poll_until(predicate, timeout_s: float = 5.0, interval_s: float = 0.05):
+    deadline = time.monotonic() + timeout_s
+    last_exc = None
+    while time.monotonic() < deadline:
+        try:
+            res = predicate()
+            if res:
+                return res
+        except Exception as exc:
+            last_exc = exc
+        time.sleep(interval_s)
+    raise AssertionError(f"Condition timed out after {timeout_s:.1f}s (last_exc={last_exc!r})")
 
 
 EXPECTED_STATE_KEYS = {
@@ -90,7 +103,7 @@ def test_generator_start_conflict_stop_and_state_contract(attacker_env) -> None:
     assert conflict.status_code == 409
 
     # Poll /api/state shape while running, wait for >=1 step, then stop cleanly
-    st_running = poll_until(
+    st_running = _poll_until(
         lambda: (d := client.get("/api/state").json()) if client.get("/api/state").json()["progress"] >= 1 else None,
         timeout_s=5.0,
     )
@@ -111,7 +124,7 @@ def test_generator_start_conflict_stop_and_state_contract(attacker_env) -> None:
     assert stopped.status_code == 200
     assert stopped.json() == {"ok": True}
 
-    poll_until(lambda: not client.get("/api/state").json()["running"], timeout_s=5.0)
+    _poll_until(lambda: not client.get("/api/state").json()["running"], timeout_s=5.0)
 
 
 def test_generator_sse_events_contract(attacker_env) -> None:

@@ -132,6 +132,7 @@ export default function App() {
             <LiveIncidentPage
               simState={simState}
               refreshSimState={refreshSimState}
+              lastSyncedAt={lastSyncedAt}
               onOpenTargetOnDashboard={handleOpenTargetExplanation}
             />
           ) : (

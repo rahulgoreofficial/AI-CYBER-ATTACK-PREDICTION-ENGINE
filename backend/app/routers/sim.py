@@ -25,6 +25,12 @@ def sim_ping() -> dict:
     return get_sim_bridge().get_ping_info()
 
 
+@router.get("/lab/roster")
+def sim_lab_roster() -> list[dict]:
+    """Return online Monitored Endpoints for generator discovery (no risk/criticality fields)."""
+    return get_sim_bridge().get_lab_roster()
+
+
 @router.post("/register")
 def sim_register(req: RegisterIn) -> dict[str, str]:
     """Heartbeat + registration from a Monitored Endpoint. Returns authoritative state."""

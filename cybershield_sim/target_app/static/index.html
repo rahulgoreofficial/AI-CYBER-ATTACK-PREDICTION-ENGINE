@@ -967,6 +967,10 @@
             <span id="docEngineUrl" style="word-break:break-all;">Engine: —</span>
             <span id="docLastOkVal">Last OK: never</span>
           </div>
+          <div class="doctor-row mono" style="font-size:0.71rem;color:var(--text-dim);">
+            <span id="docAdvertisedIp">Advertised IP: —</span>
+            <span id="docLastContactBy">Last contacted by: never</span>
+          </div>
           <div class="doctor-alert" id="docErrorBox">
             <div class="mono" style="font-weight:700;" id="docErrorReason"></div>
             <div id="docErrorHint" style="margin-top:2px;color:var(--text-dim);"></div>
@@ -1262,6 +1266,8 @@
         docLatencyVal: el("docLatencyVal"),
         docEngineUrl: el("docEngineUrl"),
         docLastOkVal: el("docLastOkVal"),
+        docAdvertisedIp: el("docAdvertisedIp"),
+        docLastContactBy: el("docLastContactBy"),
         docErrorBox: el("docErrorBox"),
         docErrorReason: el("docErrorReason"),
         docErrorHint: el("docErrorHint"),
@@ -1543,6 +1549,15 @@
         const docUrl = doc.engine_url || data.engine_url || "—";
         const docConnected = Boolean(doc.connected !== undefined ? doc.connected : engOk);
         dom.docEngineUrl.textContent = `Engine: ${docUrl}`;
+        dom.docAdvertisedIp.textContent = `Advertised: ${doc.advertised_ip || data.advertised_ip || data.ip || "—"}`;
+        const lc = doc.last_contact || data.last_contact;
+        if (lc && lc.ip) {
+          const lcd = new Date(Number(lc.ts || Date.now() / 1000) * 1000);
+          const lct = lcd.toLocaleTimeString([], { hour12: false });
+          dom.docLastContactBy.textContent = `Contacted by: ${lc.ip} (${lc.kind || lc.path || "http"} @ ${lct})`;
+        } else {
+          dom.docLastContactBy.textContent = "Contacted by: awaiting peer";
+        }
         dom.docStatusPill.textContent = docConnected ? "ONLINE" : (doc.last_error || "UNREACHABLE");
         dom.docStatusPill.className = "pill " + (docConnected ? "" : "red");
         dom.docLatencyVal.textContent = (doc.rtt_ms !== null && doc.rtt_ms !== undefined) ? `${doc.rtt_ms} ms` : "— ms";
@@ -1553,14 +1568,15 @@
           dom.docLastOkVal.textContent = "Last OK: never";
         }
 
+        const ipWarn = doc.ip_warning || doc.loopback_warning;
         if (doc.last_error) {
           dom.docErrorBox.className = "doctor-alert visible";
           dom.docErrorReason.textContent = `Error: ${doc.last_error}${doc.status_code ? ` (HTTP ${doc.status_code})` : ""}`;
           dom.docErrorHint.textContent = doc.last_hint || "";
-        } else if (doc.loopback_warning) {
+        } else if (ipWarn) {
           dom.docErrorBox.className = "doctor-alert visible warn";
-          dom.docErrorReason.textContent = "LAN Return-Path Warning";
-          dom.docErrorHint.textContent = doc.loopback_warning;
+          dom.docErrorReason.textContent = "Advertised IP Warning";
+          dom.docErrorHint.textContent = ipWarn;
         } else {
           dom.docErrorBox.className = "doctor-alert";
           dom.docErrorReason.textContent = "";
@@ -1797,7 +1813,7 @@
         setConnBadge("amber", "polling");
         state.pollTimer = setInterval(async () => {
           try {
-            const data = await fetchWithTimeout("/status");
+            const data = await fetchWithTimeout("/status", { headers: { "X-Target-UI": "1" } });
             handleStatus(data);
           } catch (_err) {
             setConnBadge("red", "reconnecting");
@@ -1895,7 +1911,7 @@
         dom.testConnBtn.textContent = "Testing…";
         try {
           await fetchWithTimeout("/api/test-engine", { method: "POST" });
-          const st = await fetchWithTimeout("/status");
+          const st = await fetchWithTimeout("/status", { headers: { "X-Target-UI": "1" } });
           handleStatus(st);
         } catch (err) {
           dom.docErrorBox.className = "doctor-alert visible";
@@ -1929,7 +1945,7 @@
       }
 
       // Kick off immediate fetch + SSE
-      fetchWithTimeout("/status").then(handleStatus).catch(() => {});
+      fetchWithTimeout("/status", { headers: { "X-Target-UI": "1" } }).then(handleStatus).catch(() => {});
       connectSSE();
       const visualTimer = setInterval(tickTelemetryVisuals, 450);
 

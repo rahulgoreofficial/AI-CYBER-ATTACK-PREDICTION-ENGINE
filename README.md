@@ -320,34 +320,66 @@ Switch the dashboard control strip to **`Live Simulation (3-device lab)`** (or o
 
 > **Synthetic-Data & Safety Disclosure:** All telemetry ingested via `POST /sim/ingest` is synthetic JSON (`Source: synthetic lab telemetry`). The main engine performs **zero** raw port scanning, **zero** host firewall modification, and **zero** shell execution on remote hosts. Virtual nodes (`WEB-SERVER-01`, `DB-SERVER-01`, `FILE-SERVER-01`, `ROUTER-01`, `WORKSTATION-07`) are kept isolated from physical LAN discovery (`virtual (synthetic)`), Markov transition forecasts are statistical decision aids (*"Forecast, not a guarantee"*), and offline MITRE ATT&CK references are labeled **`suggested mapping (offline unverified)`**.
 
-### Running on 3 Devices on the Same Wi-Fi / Hotspot
+### Running on 4-5 PCs
 
-1. **Device A (Central Engine — Main PC)** — Replace `<MAIN_PC_IP>` with Device A's LAN IP:
+Use this setup when running the central engine + dashboard on PC1, the telemetry generator on PC2, and 2–4 monitored endpoints on PC3–PC5 on the same Wi-Fi router or personal hotspot. All apps bind `0.0.0.0` by default and print their LAN URLs at startup. Non-main apps (`target.py` and `attacker.py`) require `--engine` (or `CYBERSHIELD_ENGINE_URL` / saved settings).
+
+1. **PC1 — Main Backend (:8000) & React Dashboard (:5173)**:
    ```powershell
+   # Find PC1's Wi-Fi/LAN IPv4 (check adapter with default gateway)
+   python tools/lab_doctor.py ips
+
    # Terminal 1: FastAPI central engine
    .\venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 
-   # Terminal 2: React SOC UI accessible on LAN
+   # Terminal 2: React SOC Dashboard accessible over LAN
    cd frontend
    npm run dev -- --host
    ```
-   Open `http://localhost:5173` (or `http://<MAIN_PC_IP>:5173`) and select **`Live Simulation (3-device lab)`**.
+   Open `http://localhost:5173` (or `http://<PC1_IP>:5173`) and switch to **`Live Simulation (3-device lab)`** or **`Live Incident`**.
 
-2. **Device B (Monitored Endpoint — Second Laptop)**:
+2. **PC3, PC4, PC5 — Monitored Endpoints (:9001, one per PC with unique `--id`/`--name`)**:
    ```powershell
-   python cybershield_sim/target_app/target.py --engine http://<MAIN_PC_IP>:8000 --port 9001 --id PC-DEMO-01 --name Endpoint-Laptop --role workstation
-   ```
-   Open `http://localhost:9001` on Device B and watch `Endpoints online (1)` + `Endpoint-Laptop` appear in Device A's topology graph.
+   # Verify outbound adapter toward PC1 first
+   python tools/lab_doctor.py ips --toward <PC1_IP>
 
-3. **Device C (Synthetic Telemetry Generator — Third Laptop)**:
+   # PC3 (Workstation)
+   python cybershield_sim/target_app/target.py --engine http://<PC1_IP>:8000 --id PC-03 --name Finance-Laptop --role workstation --port 9001
+
+   # PC4 (Server)
+   python cybershield_sim/target_app/target.py --engine http://<PC1_IP>:8000 --id PC-04 --name App-Server --role server --port 9001
+
+   # Optional: pass --advertise-ip <THIS_PC_WIFI_IP> if VirtualBox/Docker/VPN is active
+   # Optional: pass --announce to broadcast UDP discovery JSON every 3 s on port 9099 (blocked if client isolation is on)
+   ```
+
+3. **PC2 — Synthetic Telemetry Generator (:9002)**:
    ```powershell
-   python cybershield_sim/attacker_app/attacker.py --engine http://<MAIN_PC_IP>:8000 --victim http://<DEVICE_B_IP>:9001 --port 9002
+   python cybershield_sim/attacker_app/attacker.py --engine http://<PC1_IP>:8000 --port 9002
    ```
-   Open `http://localhost:9002` on Device C, verify Engine URL (`http://<MAIN_PC_IP>:8000`) and Target URL (`http://<DEVICE_B_IP>:9001`), and click **Probe Target**.
+   Open `http://localhost:9002`. The generator polls `GET http://<PC1_IP>:8000/sim/lab/roster` every `2 s`, displays selectable endpoint cards, and runs its own `GET {url}/status` reachability check (`Eng->Ep` and `Gen->Ep` matrix). A manual **"Add endpoint by URL"** input remains available as a fallback.
 
-### Hotspot & Firewall Preparation
-- **Disable AP / Client Isolation** if using a phone/college Wi-Fi router that blocks peer-to-peer HTTP between stations (a personal mobile hotspot with client isolation off works best).
-- Allow inbound TCP ports **`8000`**, **`5173`** (Device A), **`9001`** (Device B), and **`9002`** (Device C) through Windows Defender Firewall on the local private network profile.
+#### Windows Firewall Setup (Private Profile Only)
+Run **PowerShell as Administrator** on your authorized lab PCs after setting the Wi-Fi connection network profile to **Private** (Settings -> Network & Internet -> Wi-Fi -> Network profile -> Private):
+```powershell
+New-NetFirewallRule -DisplayName "CyberShield Lab TCP" -Direction Inbound -Protocol TCP -LocalPort 8000,5173,9001,9002 -Profile Private -Action Allow
+# Only if using optional --announce UDP discovery:
+New-NetFirewallRule -DisplayName "CyberShield Lab UDP Announce" -Direction Inbound -Protocol UDP -LocalPort 9099 -Profile Private -Action Allow
+```
+
+#### Wi-Fi Hotspot & Client Isolation Tips
+- **College / Enterprise Wi-Fi AP Client Isolation**: Campus networks commonly block peer-to-peer Wi-Fi traffic and UDP broadcasts (`--announce`). If peers time out despite open Private firewall rules, switch all 4–5 laptops onto a **personal phone hotspot** or dedicated travel router (with **AP/Client Isolation disabled**).
+- **HTTP Roster vs UDP Broadcast**: Even when UDP broadcast (`--announce`, off by default) is blocked, `/sim/lab/roster` works over standard HTTP as long as endpoints and the generator can reach PC1 `:8000`, and direct generator-to-endpoint calls succeed as long as PC2 can reach PC3–PC5 `:9001`.
+
+#### Multi-PC Troubleshooting (`tools/lab_doctor.py`)
+
+| Symptom | Root Cause | Verification & Fix |
+| :--- | :--- | :--- |
+| Target refuses to start (`--engine ... is required`) | Omitted `--engine` across PCs | Pass `--engine http://<PC1_IP>:8000` (or set `CYBERSHIELD_ENGINE_URL`) |
+| Dashboard shows warning: `PC-03 registered but engine cannot reach ...` | Wrong advertised IP (VirtualBox/WSL `192.168.56.x`/`172.x`/loopback) or firewall blocking `:9001` | Run `python tools/lab_doctor.py ips --toward <PC1_IP>`; allow TCP `9001` on PC3 Private profile or pass `--advertise-ip <WIFI_IP>` |
+| Generator roster shows `Gen->Ep: FAIL (ConnectTimeout)` while `Eng->Ep: OK` | Firewall on target PC allows PC1 or subnet issue between PC2 & PC3 | Run `python tools/lab_doctor.py listen 9001` on PC3 and `python tools/lab_doctor.py check http://<PC3_IP>:9001` from PC2 |
+| `Endpoints online (0)` on dashboard and target shows `Engine: engine not reachable` | Main backend not bound to `0.0.0.0`, wrong `--engine` IP, or PC1 firewall blocks `:8000` | Ensure `--host 0.0.0.0` on PC1; run `python tools/lab_doctor.py diagnose --engine http://<PC1_IP>:8000` from PC2/PC3 |
+| Campus Wi-Fi drops packets / `--announce` fails | AP Client Isolation enabled on Wi-Fi | Move all lab PCs onto a phone hotspot or local travel router with client isolation off |
 
 ### 6-Minute College Presentation Demo Script
 1. **Min 0–1 (Topology & Readiness):** Show **`Live Simulation (3-device lab)`** on Device A; point out `sim socket: live`, `Endpoints online (1)`, and the separation between physical LAN endpoints and `virtual (synthetic)` nodes.

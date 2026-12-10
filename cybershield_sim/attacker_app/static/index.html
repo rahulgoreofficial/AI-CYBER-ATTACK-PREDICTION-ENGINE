@@ -286,6 +286,88 @@
     }
     .doctor-hint.visible { display: block; }
 
+    /* Discovered Roster & Reachability Matrix */
+    .roster-box {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 5px 7px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.72);
+    }
+    .roster-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 0.64rem;
+    }
+    .roster-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      max-height: 92px;
+      overflow-y: auto;
+    }
+    .roster-card {
+      text-align: left;
+      width: 100%;
+      padding: 5px 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(42, 42, 68, 0.9);
+      background: rgba(20, 20, 36, 0.88);
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .roster-card:hover { border-color: rgba(155, 92, 255, 0.65); }
+    .roster-card.selected {
+      border-color: var(--purple);
+      background: rgba(155, 92, 255, 0.16);
+    }
+    .roster-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 0.7rem;
+      font-weight: 700;
+    }
+    .reach-row {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+      font-size: 0.63rem;
+      font-family: var(--font-mono);
+    }
+    .reach-pill {
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+      background: rgba(11, 11, 20, 0.78);
+    }
+    .reach-pill.ok {
+      border-color: rgba(46, 204, 113, 0.55);
+      color: #c9ffe0;
+      background: rgba(46, 204, 113, 0.12);
+    }
+    .reach-pill.fail {
+      border-color: rgba(255, 77, 90, 0.65);
+      color: #ffd3d7;
+      background: rgba(255, 77, 90, 0.14);
+    }
+    .reach-pill.pending {
+      border-color: rgba(255, 176, 32, 0.55);
+      color: #ffe2a8;
+      background: rgba(255, 176, 32, 0.1);
+    }
+
     /* Scenario Cards */
     .scenario-list {
       display: flex;
@@ -783,14 +865,22 @@
           <span class="mono label-caps" id="runBadge">IDLE</span>
         </div>
 
+        <div class="roster-box" id="rosterBox" aria-label="Discovered Endpoints">
+          <div class="roster-head">
+            <span class="label-caps">Discovered Endpoints (Roster / 2s)</span>
+            <span class="mono" style="color:var(--muted);" id="rosterCount">0 online</span>
+          </div>
+          <div class="roster-list" id="rosterList"></div>
+        </div>
+
         <div class="field-grid">
           <label class="input-row">
             <span class="label-caps">Engine URL</span>
-            <input id="engineUrlInput" class="text-input" type="text" placeholder="http://127.0.0.1:8000" />
+            <input id="engineUrlInput" class="text-input" type="text" placeholder="http://&lt;MAIN_IP&gt;:8000" />
           </label>
           <label class="input-row">
-            <span class="label-caps">Target Victim URL</span>
-            <input id="victimUrlInput" class="text-input" type="text" placeholder="http://127.0.0.1:9001" />
+            <span class="label-caps">Add endpoint by URL (manual fallback)</span>
+            <input id="victimUrlInput" class="text-input" type="text" placeholder="Select roster card or enter http://&lt;TARGET_IP&gt;:9001" />
           </label>
         </div>
 
@@ -806,6 +896,7 @@
               <span id="engDocStatus" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Engine: checking…</span>
             </span>
             <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <span class="mono" style="color:var(--muted);font-size:0.65rem;white-space:nowrap;" id="engDocAdvIp">IP: —</span>
               <span class="mono" style="color:var(--muted);font-size:0.65rem;white-space:nowrap;" id="engDocRtt">— ms</span>
               <span class="mono" style="color:var(--muted);font-size:0.65rem;white-space:nowrap;" id="engDocLastOk">OK: never</span>
               <button type="button" class="btn" id="testEngineBtn" style="padding:2px 7px;font-size:0.67rem;white-space:nowrap;">Test connection</button>
@@ -1031,10 +1122,13 @@
         statRate: el("statRate"),
         engDocDot: el("engDocDot"),
         engDocStatus: el("engDocStatus"),
+        engDocAdvIp: el("engDocAdvIp"),
         engDocRtt: el("engDocRtt"),
         engDocLastOk: el("engDocLastOk"),
         engDocHint: el("engDocHint"),
         testEngineBtn: el("testEngineBtn"),
+        rosterCount: el("rosterCount"),
+        rosterList: el("rosterList"),
         logCountText: el("logCountText"),
         terminalOut: el("terminalOut"),
         telemBody: el("telemBody"),
@@ -1358,6 +1452,82 @@
         dom.summaryModal.classList.add("open");
       }
 
+      function renderRoster(items, rosterErr) {
+        const list = Array.isArray(items) ? items : [];
+        dom.rosterCount.textContent = `${list.length} online`;
+        dom.rosterList.textContent = "";
+
+        if (!list.length) {
+          const empty = document.createElement("div");
+          empty.className = "mono";
+          empty.style.cssText = "font-size:0.66rem;color:var(--muted);padding:3px 2px;";
+          empty.textContent = rosterErr
+            ? `Roster unavailable (${rosterErr}) — use Add endpoint by URL below.`
+            : "Awaiting online endpoints on Engine roster...";
+          dom.rosterList.appendChild(empty);
+          return;
+        }
+
+        const currentUrl = (dom.victimUrlInput.value || "").trim().replace(/\/+$/, "");
+        if (!currentUrl) {
+          const firstReachable = list.find((r) => r.reachable_from_generator) || list[0];
+          if (firstReachable && firstReachable.url) {
+            dom.victimUrlInput.value = firstReachable.url;
+          }
+        }
+        const selectedUrl = (dom.victimUrlInput.value || "").trim().replace(/\/+$/, "");
+
+        for (const item of list) {
+          const card = document.createElement("button");
+          card.type = "button";
+          card.className = "roster-card" + (selectedUrl === String(item.url || "").replace(/\/+$/, "") ? " selected" : "");
+
+          const top = document.createElement("div");
+          top.className = "roster-top";
+
+          const left = document.createElement("span");
+          left.className = "mono";
+          left.textContent = `${item.id || item.name} (${item.role || "workstation"})`;
+
+          const right = document.createElement("span");
+          right.className = "mono";
+          right.style.cssText = "font-size:0.64rem;color:var(--text-dim);";
+          right.textContent = `${item.ip || "?"} · ${item.mode || "normal"}`;
+
+          top.appendChild(left);
+          top.appendChild(right);
+
+          const reachRow = document.createElement("div");
+          reachRow.className = "reach-row";
+
+          const engPill = document.createElement("span");
+          const re = item.reachable_from_engine;
+          engPill.className = "reach-pill " + (re === true ? "ok" : (re === false ? "fail" : "pending"));
+          engPill.textContent = re === true
+            ? "Eng->Ep: OK"
+            : (re === false ? `Eng->Ep: FAIL (${item.engine_reach_error || "unreachable"})` : "Eng->Ep: pending");
+
+          const genPill = document.createElement("span");
+          const rg = item.reachable_from_generator;
+          genPill.className = "reach-pill " + (rg === true ? "ok" : "fail");
+          genPill.textContent = rg === true
+            ? `Gen->Ep: OK${item.generator_rtt_ms != null ? ` (${item.generator_rtt_ms}ms)` : ""}`
+            : `Gen->Ep: FAIL (${item.generator_reach_error || "unreachable"})`;
+
+          reachRow.appendChild(engPill);
+          reachRow.appendChild(genPill);
+
+          card.appendChild(top);
+          card.appendChild(reachRow);
+          card.addEventListener("click", () => {
+            dom.victimUrlInput.value = item.url || "";
+            safeSetLS("cybershield_victim_url", dom.victimUrlInput.value.trim());
+            renderRoster(uiState.latest ? uiState.latest.roster : [], uiState.latest ? uiState.latest.roster_error : null);
+          });
+          dom.rosterList.appendChild(card);
+        }
+      }
+
       function renderDoctor(doc) {
         if (!doc || typeof doc !== "object") return;
         const ok = Boolean(doc.connected);
@@ -1366,6 +1536,9 @@
           ? "Engine: ONLINE"
           : `Engine: ${doc.last_error || "UNREACHABLE"}`;
         dom.engDocStatus.title = String(doc.engine_url || "");
+        if (dom.engDocAdvIp) {
+          dom.engDocAdvIp.textContent = `Adv: ${doc.advertised_ip || "—"}`;
+        }
         dom.engDocRtt.textContent = (doc.rtt_ms !== null && doc.rtt_ms !== undefined) ? `${doc.rtt_ms} ms` : "— ms";
         if (doc.last_ok_ts) {
           const d = new Date(Number(doc.last_ok_ts) * 1000);
@@ -1376,6 +1549,9 @@
         if (!ok && doc.last_error) {
           dom.engDocHint.className = "doctor-hint visible";
           dom.engDocHint.textContent = `${doc.engine_url || ""}: ${doc.last_hint || doc.last_error}`;
+        } else if (doc.ip_warning) {
+          dom.engDocHint.className = "doctor-hint visible";
+          dom.engDocHint.textContent = doc.ip_warning;
         } else {
           dom.engDocHint.className = "doctor-hint";
           dom.engDocHint.textContent = "";
@@ -1405,6 +1581,7 @@
         dom.statRate.textContent = `${Number(stats.rate_eps || 0).toFixed(2)} /s`;
 
         renderDoctor(data.doctor || stats.doctor);
+        renderRoster(data.roster, data.roster_error);
 
         dom.phaseSummaryText.textContent = `${data.progress ?? 0} / ${data.total ?? 0}`;
         dom.ribbonScenarioTag.textContent = data.running
@@ -1874,16 +2051,18 @@
       const migratedEngine = (legacyEngine && !/:8100\/?$/.test(legacyEngine)) ? legacyEngine : "";
       const effectiveSavedEngine = savedEngineV2 || migratedEngine;
       dom.engineUrlInput.value = effectiveSavedEngine || "http://127.0.0.1:8000";
-      dom.victimUrlInput.value = safeGetLS("cybershield_victim_url") || "http://127.0.0.1:9001";
+      dom.victimUrlInput.value = safeGetLS("cybershield_victim_url") || "";
 
       fetchWithTimeout("/api/config").then((cfg) => {
         if (!effectiveSavedEngine && cfg.default_engine) {
           dom.engineUrlInput.value = cfg.default_engine;
         }
-        if (!safeGetLS("cybershield_victim_url") && cfg.default_victim) {
+        if (cfg.default_victim && !safeGetLS("cybershield_victim_url")) {
           dom.victimUrlInput.value = cfg.default_victim;
         }
       }).catch(() => {});
+
+      renderRoster([], null);
 
       buildStepperPhases(null);
       renderTelemetryTable([]);

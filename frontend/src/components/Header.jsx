@@ -39,6 +39,7 @@ export default function Header({ deviceCount, simState, simSocketLabel = 'reconn
 
   const simDevices = simState?.devices || [];
   const endpointsOnline = simDevices.filter((d) => !d.virtual && d.online).length;
+  const reachWarnings = Array.isArray(simState?.reachability_warnings) ? simState.reachability_warnings : [];
   const genRate = Number(simState?.generator_rate_rps ?? 0).toFixed(1);
   const engineIp = simState?.engine_lan_ip || (currentHost === 'localhost' || currentHost === '127.0.0.1' ? currentHost : currentHost);
   const enginePort = simState?.engine_port || 8000;
@@ -104,6 +105,21 @@ export default function Header({ deviceCount, simState, simSocketLabel = 'reconn
             }}
           >
             Waiting for first heartbeat from a Monitored Endpoint. Configure its --engine to http://{engineIp}:{enginePort}
+          </div>
+        )}
+
+        {reachWarnings.length > 0 && (
+          <div
+            className="sim-chip font-mono"
+            role="status"
+            style={{
+              borderColor: 'rgba(255, 77, 90, 0.6)',
+              color: '#ffd0d5',
+              background: 'rgba(255, 77, 90, 0.12)',
+              fontSize: '0.67rem',
+            }}
+          >
+            ⚠ {reachWarnings[0]}
           </div>
         )}
       </div>

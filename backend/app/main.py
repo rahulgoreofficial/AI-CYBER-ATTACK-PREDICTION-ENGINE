@@ -137,12 +137,14 @@ async def lifespan(app: FastAPI):
 
     ping_info = sim_bridge.get_ping_info()
     lan_ip = ping_info.get("lan_ip", "127.0.0.1")
+    lan_ips = ping_info.get("lan_ips", [lan_ip])
     port = ping_info.get("port", 8000)
 
     logger.info("=" * 60)
     logger.info("Backend ready — all data loaded, network scanner active")
     logger.info(f"Local API   : http://127.0.0.1:{port} (/sim/* mounted)")
-    logger.info(f"LAN API     : http://{lan_ip}:{port} (pass --engine http://{lan_ip}:{port} to companions)")
+    for lip in lan_ips:
+        logger.info(f"LAN API     : http://{lip}:{port} (pass --engine http://{lip}:{port} to companions)")
     logger.info("=" * 60)
 
     yield  # Application runs here

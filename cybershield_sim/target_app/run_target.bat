@@ -11,6 +11,6 @@ if errorlevel 1 (
         if not errorlevel 1 set "PY_CMD=py -3"
     )
 )
-echo Starting CyberShield AI Monitored Endpoint (default --engine http://127.0.0.1:8000)...
+echo Starting CyberShield AI Monitored Endpoint (pass --engine http://MAIN_PC_IP:8000)...
 %PY_CMD% target.py %*
 pause

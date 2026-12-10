@@ -11,6 +11,6 @@ if errorlevel 1 (
         if not errorlevel 1 set "PY_CMD=py -3"
     )
 )
-echo Starting CyberShield AI Synthetic Telemetry Generator (default --engine http://127.0.0.1:8000)...
+echo Starting CyberShield AI Synthetic Telemetry Generator (pass --engine http://MAIN_PC_IP:8000)...
 %PY_CMD% attacker.py %*
 pause

@@ -15,6 +15,8 @@ import {
   restoreAllSim,
   resetSimLab,
   verifySimDevice,
+  pingSimEngine,
+  fetchSimRoster,
   getSimAuditCsvUrl,
   getSimIncidentsJsonUrl,
 } from '../services/api';
@@ -23,13 +25,14 @@ import {
  * LiveIncidentPage — Dedicated SOC Incident Workbench for the 3-device live simulation lab.
  * Displays active incident evidence, Markov/risk next-node forecast, factor breakdown,
  * analyst containment controls (with in-page confirmation modals), verification card,
- * filterable SQLite audit log, and historical run metrics.
+ * Connection Doctor panel, filterable SQLite audit log, and historical run metrics.
  */
-export default function LiveIncidentPage({ simState, refreshSimState, onOpenTargetOnDashboard }) {
+export default function LiveIncidentPage({ simState, refreshSimState, lastSyncedAt = null, onOpenTargetOnDashboard }) {
   const [auditFilter, setAuditFilter] = useState('');
   const [busyAction, setBusyAction] = useState(false);
   const [confirmModal, setConfirmModal] = useState(null); // { title, body, confirmLabel, tone, onConfirm }
   const [verifyResult, setVerifyResult] = useState(null);
+  const [doctorProbe, setDoctorProbe] = useState({ testing: false, ok: null, rttMs: null, error: null, rosterCount: null, checkedAt: null });
   const [actionError, setActionError] = useState(null);
   const [nowSec, setNowSec] = useState(() => Date.now() / 1000);
 
@@ -119,9 +122,39 @@ export default function LiveIncidentPage({ simState, refreshSimState, onOpenTarg
     }
   };
 
+  const handleTestConnection = async () => {
+    const t0 = performance.now();
+    setDoctorProbe((prev) => ({ ...prev, testing: true, error: null }));
+    try {
+      const [_ping, roster] = await Promise.all([pingSimEngine(), fetchSimRoster()]);
+      await refreshSimState?.();
+      const rtt = Math.round(performance.now() - t0);
+      setDoctorProbe({
+        testing: false,
+        ok: true,
+        rttMs: rtt,
+        error: null,
+        rosterCount: Array.isArray(roster) ? roster.length : 0,
+        checkedAt: new Date().toLocaleTimeString(),
+      });
+    } catch (err) {
+      const rtt = Math.round(performance.now() - t0);
+      setDoctorProbe({
+        testing: false,
+        ok: false,
+        rttMs: rtt,
+        error: err?.response?.data?.detail || err?.message || 'Engine probe failed — check backend (:8000) and CORS/firewall.',
+        rosterCount: null,
+        checkedAt: new Date().toLocaleTimeString(),
+      });
+    }
+  };
+
   const physicalEndpoints = devices.filter((d) => !d.virtual);
   const onlinePhysicalEndpoints = physicalEndpoints.filter((d) => d.online !== false);
+  const reachWarnings = Array.isArray(simState?.reachability_warnings) ? simState.reachability_warnings : [];
   const engineIp = simState?.engine_lan_ip || (typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1');
+  const engineLanIps = Array.isArray(simState?.engine_lan_ips) && simState.engine_lan_ips.length ? simState.engine_lan_ips : [engineIp];
   const enginePort = simState?.engine_port || 8000;
   const lastTelemTs = simState?.last_telemetry_ts;
   const lastTelemLabel = lastTelemTs ? `${Math.max(0, Math.round(nowSec - Number(lastTelemTs)))} s ago` : 'never';
@@ -173,6 +206,27 @@ export default function LiveIncidentPage({ simState, refreshSimState, onOpenTarg
         </div>
       )}
 
+      {reachWarnings.length > 0 && (
+        <div
+          className="cyber-card font-mono"
+          role="alert"
+          style={{
+            padding: '10px 14px',
+            borderColor: 'rgba(255, 77, 90, 0.65)',
+            background: 'rgba(255, 77, 90, 0.12)',
+            color: '#ffd3d7',
+            fontSize: '0.76rem',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '4px',
+          }}
+        >
+          {reachWarnings.map((w, idx) => (
+            <div key={idx}>⚠ {w}</div>
+          ))}
+        </div>
+      )}
+
       {actionError && (
         <div className="cyber-card" style={{ padding: '10px 14px', borderColor: 'rgba(255, 77, 90, 0.6)', color: '#ffd3d7' }}>
           Error: {actionError}
@@ -190,6 +244,7 @@ export default function LiveIncidentPage({ simState, refreshSimState, onOpenTarg
           {devices.map((d) => {
             const st = d.online === false ? 'offline' : (d.state || d.status || 'normal');
             const labelText = d.name && d.name !== d.id ? `${d.name} (${d.id})` : d.id;
+            const reachFail = !d.virtual && d.online !== false && d.reachable_from_engine === false;
             return (
               <span key={d.id} className="sim-chip font-mono" data-sim-node={d.id} data-sim-state={st}>
                 <span>{labelText}</span>
@@ -199,10 +254,70 @@ export default function LiveIncidentPage({ simState, refreshSimState, onOpenTarg
                 <span className={`sim-badge sim-badge--${st}`} style={{ fontSize: '0.58rem' }}>
                   {st}
                 </span>
+                {reachFail && (
+                  <span className="sim-badge sim-badge--under_attack" style={{ fontSize: '0.56rem' }} title={d.reach_warning || d.reach_error || ''}>
+                    reach-back fail: {d.reach_error || 'unreachable'}
+                  </span>
+                )}
               </span>
             );
           })}
         </div>
+      </div>
+
+      {/* Engine Connection Doctor */}
+      <div className="cyber-card" style={{ padding: 'var(--space-md) var(--space-lg)' }} aria-label="Engine Connection Doctor">
+        <div className="cyber-card__header" style={{ marginBottom: '10px', flexWrap: 'wrap', gap: '8px' }}>
+          <div className="cyber-card__title">
+            <span className="cyber-card__title-icon">🩺</span>
+            Connection Doctor (Multi-PC Sync &amp; Reach-Back)
+          </div>
+          <button
+            type="button"
+            className="cyber-btn cyber-btn--ghost cyber-btn--sm"
+            onClick={handleTestConnection}
+            disabled={doctorProbe.testing}
+          >
+            {doctorProbe.testing ? 'Testing...' : 'Test connection'}
+          </button>
+        </div>
+
+        <div className="sim-info-grid">
+          <InfoBox label="Engine URL" value={`http://${engineIp}:${enginePort}`} mono sub={`All LAN IPs: ${engineLanIps.join(', ')}`} />
+          <InfoBox label="Last Sync / Telemetry" value={lastSyncedAt || '—'} mono sub={`Last telemetry: ${lastTelemLabel}`} />
+          <InfoBox
+            label="Probe Latency"
+            value={doctorProbe.rttMs !== null ? `${doctorProbe.rttMs} ms` : 'Click Test connection'}
+            mono
+            accent={doctorProbe.ok === false ? 'var(--sim-red)' : doctorProbe.ok === true ? 'var(--sim-green)' : 'var(--text-primary)'}
+            sub={doctorProbe.checkedAt ? `Checked ${doctorProbe.checkedAt}${doctorProbe.rosterCount !== null ? ` · Roster=${doctorProbe.rosterCount}` : ''}` : 'Uses GET /sim/ping & /sim/lab/roster'}
+          />
+          <InfoBox
+            label="Last Error / Hint"
+            value={doctorProbe.error || reachWarnings[0] || 'None — healthy'}
+            accent={doctorProbe.error || reachWarnings[0] ? 'var(--sim-red)' : 'var(--sim-green)'}
+          />
+        </div>
+
+        {physicalEndpoints.length > 0 && (
+          <div style={{ marginTop: '10px', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            {physicalEndpoints.map((ep) => {
+              const reachTxt = ep.online === false
+                ? 'offline (>10s stale)'
+                : ep.reachable_from_engine === true
+                  ? `reachable (${ep.reach_rtt_ms ?? '?'} ms)`
+                  : ep.reachable_from_engine === false
+                    ? `UNREACHABLE (${ep.reach_error || 'timeout'})`
+                    : 'checking...';
+              return (
+                <div key={ep.id} className="sim-chip font-mono" style={{ fontSize: '0.68rem' }}>
+                  <span>{ep.id} ({ep.ip})</span>
+                  <span>→ {reachTxt}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Incident Summary + Forecast Panel */}

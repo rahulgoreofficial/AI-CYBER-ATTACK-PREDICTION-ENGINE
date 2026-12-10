@@ -188,10 +188,28 @@ def test_engine_config_containment_verify_and_reset_contract(engine_env, target_
     assert client.post("/sim/verify/NO-SUCH-ID").status_code == 404
 
 
-def test_planned_p0_routes_baseline_404_snapshot(engine_env) -> None:
-    """Capture S0 baseline: /sim/lab/roster (S1) and /sim/eval/hop (S6) are not implemented yet."""
+def test_engine_lab_roster_and_planned_eval_hop(engine_env) -> None:
+    """Validate S1 /sim/lab/roster (no leakage of criticality/risk) while /sim/eval/hop stays 404 until S6."""
     _bridge, client, _router = engine_env
-    assert client.get("/sim/lab/roster").status_code == 404
+    assert client.post(
+        "/sim/register",
+        json={
+            "id": "PC-ROSTER-01",
+            "name": "Roster-Node",
+            "role": "workstation",
+            "url": "http://target.local",
+            "ip": "10.99.0.10",
+        },
+    ).status_code == 200
+    roster_resp = client.get("/sim/lab/roster")
+    assert roster_resp.status_code == 200
+    roster = roster_resp.json()
+    assert isinstance(roster, list) and len(roster) == 1
+    item = roster[0]
+    assert {"id", "name", "role", "url", "ip", "last_seen", "online", "reachable_from_engine"}.issubset(item.keys())
+    for forbidden in ("criticality", "vulnerability", "dynamic_risk_score", "attack_probability"):
+        assert forbidden not in item
+
     assert client.post("/sim/eval/hop", json={}).status_code == 404
 
 

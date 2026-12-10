@@ -36,6 +36,12 @@ from pydantic import BaseModel, Field
 import requests
 
 from backend.app.services.data_loader import get_data_store
+from backend.app.services.lab_config import (
+    classify_ip_warning,
+    detect_ip_toward,
+    enumerate_lan_ips,
+    load_lab_config,
+)
 from backend.app.services.prediction_service import (
     DEFAULT_WEIGHTS,
     calculate_device_dynamic_risk,
@@ -104,18 +110,7 @@ def validate_endpoint_url(raw: Optional[str]) -> Optional[str]:
 
 def detect_lan_ip() -> str:
     """Detect primary LAN IPv4 address (no outbound packets), fallback 127.0.0.1."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.settimeout(0.4)
-        sock.connect(("8.8.8.8", 80))
-        return sock.getsockname()[0] or "127.0.0.1"
-    except Exception:
-        return "127.0.0.1"
-    finally:
-        try:
-            sock.close()
-        except Exception:
-            pass
+    return detect_ip_toward()
 
 
 def _direct_http(method: str, url: str, timeout: float = 2.0) -> requests.Response:
@@ -123,6 +118,30 @@ def _direct_http(method: str, url: str, timeout: float = 2.0) -> requests.Respon
     with requests.Session() as sess:
         sess.trust_env = False
         return sess.request(method, url, timeout=timeout)
+
+
+def _classify_reachback_failure(
+    *,
+    exc: Optional[Exception] = None,
+    status_code: Optional[int] = None,
+    detail: Optional[str] = None,
+) -> str:
+    if detail:
+        return detail
+    if exc is not None:
+        if isinstance(exc, requests.exceptions.ConnectTimeout):
+            return "timeout (ConnectTimeout)"
+        if isinstance(exc, (requests.exceptions.ReadTimeout, requests.exceptions.Timeout)):
+            return "timeout (ReadTimeout)"
+        if isinstance(exc, requests.exceptions.ConnectionError):
+            msg = str(exc)
+            if "10061" in msg or "refused" in msg.lower():
+                return "connection refused"
+            return f"connection error ({exc.__class__.__name__})"
+        return exc.__class__.__name__
+    if status_code is not None:
+        return f"HTTP {status_code}"
+    return "unreachable"
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -212,17 +231,24 @@ class SimBridge:
         self._topology_path = topology_path
         self._rng = random.Random(rng_seed)
 
+        lab_cfg = load_lab_config()
+        det_cfg = lab_cfg.get("detector") or {}
+        life_cfg = lab_cfg.get("lifecycle") or {}
+        fc_cfg = lab_cfg.get("forecast") or {}
+        eng_cfg = lab_cfg.get("engine") or {}
+
         self.config: dict[str, Any] = {
-            "window_s": 10.0,
-            "port_scan_min_ports": 8,
-            "burst_min_flows": 30,
-            "burst_max_ports": 2,
-            "alert_cooldown_s": 30.0,
-            "multi_stage_window_s": 60.0,
-            "stale_after_s": 10.0,
-            "quiet_close_s": 60.0,
-            "mode": "markov",
-            "auto_isolate": False,
+            "window_s": float(det_cfg.get("window_s", 10.0)),
+            "port_scan_min_ports": int(det_cfg.get("port_scan_min_ports", 8)),
+            "burst_min_flows": int(det_cfg.get("burst_min_flows", 30)),
+            "burst_max_ports": int(det_cfg.get("burst_max_ports", 2)),
+            "alert_cooldown_s": float(det_cfg.get("alert_cooldown_s", 30.0)),
+            "multi_stage_window_s": float(det_cfg.get("multi_stage_window_s", 60.0)),
+            "stale_after_s": float(life_cfg.get("stale_after_s", 10.0)),
+            "quiet_close_s": float(life_cfg.get("quiet_close_s", 60.0)),
+            "reachback_interval_s": 10.0,
+            "mode": str(fc_cfg.get("default_mode", "markov")),
+            "auto_isolate": bool(fc_cfg.get("auto_isolate", False)),
         }
 
         self._seq: int = 0
@@ -257,8 +283,17 @@ class SimBridge:
         self._telemetry_rate_stamps: deque[float] = deque(maxlen=120)
         self._last_telemetry_flush_mono: float = 0.0
         self._last_telemetry_wall: Optional[float] = None
-        self._lan_ip: str = detect_lan_ip()
-        self._engine_port: int = int(os.environ.get("CYBERSHIELD_PORT", "8000"))
+        self._lan_ips: list[str] = enumerate_lan_ips()
+        adv_ip = eng_cfg.get("advertise_ip")
+        if adv_ip:
+            if adv_ip not in self._lan_ips:
+                self._lan_ips.insert(0, str(adv_ip))
+            self._lan_ip = str(adv_ip)
+        else:
+            self._lan_ip = self._lan_ips[0] if self._lan_ips else detect_lan_ip()
+        self._engine_port: int = int(os.environ.get("CYBERSHIELD_PORT") or eng_cfg.get("port") or 8000)
+        self._ip_category, self._ip_warning = classify_ip_warning(self._lan_ip)
+        self._reachback_in_flight: set[str] = set()
 
         self._stop_event = threading.Event()
         self._bg_thread: Optional[threading.Thread] = None
@@ -956,6 +991,100 @@ class SimBridge:
 
     # ── Ingestion & Independent Detection ────────────────────────────────────
 
+    def _probe_endpoint_reachability(self, dev_id: str, url: str) -> None:
+        """Probe GET {url}/status outside self._lock (2 s timeout) and record reach-back state."""
+        t0 = time.monotonic()
+        reachable = False
+        reason: Optional[str] = None
+        try:
+            resp = _direct_http("GET", f"{url.rstrip('/')}/status", timeout=2.0)
+            if resp.status_code == 200:
+                try:
+                    body = resp.json()
+                    if isinstance(body, dict) and body.get("sim_demo_victim") is True:
+                        reachable = True
+                    else:
+                        reason = _classify_reachback_failure(detail="missing sim_demo_victim handshake")
+                except Exception:
+                    reason = _classify_reachback_failure(detail="invalid JSON on /status")
+            else:
+                reason = _classify_reachback_failure(status_code=resp.status_code)
+        except Exception as exc:
+            reason = _classify_reachback_failure(exc=exc)
+
+        rtt_ms = round((time.monotonic() - t0) * 1000.0, 1)
+        now_wall = time.time()
+        now_mono = time.monotonic()
+        warning_msg: Optional[str] = None
+        if not reachable:
+            warning_msg = (
+                f"{dev_id} registered but the engine cannot reach {url} ({reason}). "
+                f"Check firewall or advertised IP."
+            )
+
+        with self._lock:
+            self._reachback_in_flight.discard(dev_id)
+            dev = self._devices.get(dev_id)
+            if not dev:
+                return
+            prev_reach = dev.get("reachable_from_engine")
+            prev_err = dev.get("reach_error")
+            dev["reachable_from_engine"] = reachable
+            dev["reach_error"] = None if reachable else reason
+            dev["reach_warning"] = warning_msg
+            dev["reach_rtt_ms"] = rtt_ms
+            dev["reach_checked_at"] = now_wall
+            dev["reach_checked_mono"] = now_mono
+
+            changed = (prev_reach != reachable) or (not reachable and prev_err != reason)
+            if changed:
+                if reachable:
+                    self._append_audit_locked(
+                        "reachability",
+                        "reach_ok",
+                        dev_id,
+                        "reachable",
+                        f"Engine verified reach-back to {dev_id} at {url} ({rtt_ms} ms)",
+                    )
+                else:
+                    self._append_audit_locked(
+                        "reachability",
+                        "reach_fail",
+                        dev_id,
+                        reason or "unreachable",
+                        warning_msg or f"Cannot reach {url}",
+                    )
+                self._emit_locked(
+                    "sim_node_state",
+                    {
+                        "device_id": dev_id,
+                        "state": dev["status"],
+                        "online": self._is_online_locked(dev, now_wall),
+                        "reachable_from_engine": reachable,
+                        "reach_error": dev.get("reach_error"),
+                        "reach_warning": warning_msg,
+                    },
+                )
+
+    def _trigger_reachback(self, dev_id: str, url: Optional[str]) -> None:
+        if not url or self._stop_event.is_set():
+            return
+        with self._lock:
+            if dev_id in self._reachback_in_flight:
+                return
+            self._reachback_in_flight.add(dev_id)
+            if dev_id in self._devices:
+                self._devices[dev_id]["reach_checked_mono"] = time.monotonic()
+
+        def _runner() -> None:
+            try:
+                self._probe_endpoint_reachability(dev_id, url)
+            except Exception:
+                with self._lock:
+                    self._reachback_in_flight.discard(dev_id)
+
+        threading.Thread(target=_runner, name=f"sim-reach-{dev_id}", daemon=True).start()
+
     def register(self, req: RegisterIn) -> dict[str, str]:
         try:
             cleaned_url = validate_endpoint_url(req.url)
@@ -963,11 +1092,13 @@ class SimBridge:
             raise HTTPException(status_code=400, detail=str(exc))
 
         now_wall = time.time()
+        should_probe = False
         with self._lock:
             crit, vuln = ROLE_DEFAULTS.get(req.role, (0.40, 0.45))
             d = self._devices.get(req.id)
             is_new = d is None
             was_offline = False
+            prev_url = None if is_new else d.get("url")
             if is_new:
                 d = {
                     "id": req.id,
@@ -980,8 +1111,15 @@ class SimBridge:
                     "virtual": False,
                     "status": "normal",
                     "blocked_attempts": 0,
+                    "reachable_from_engine": None if cleaned_url else False,
+                    "reach_error": None if cleaned_url else "No endpoint callback URL provided",
+                    "reach_warning": None if cleaned_url else f"{req.id} registered without a callback URL.",
+                    "reach_rtt_ms": None,
+                    "reach_checked_at": None,
+                    "reach_checked_mono": 0.0,
                 }
                 self._devices[req.id] = d
+                should_probe = bool(cleaned_url)
             else:
                 was_offline = not bool(d.get("online", True))
                 if req.name:
@@ -989,11 +1127,18 @@ class SimBridge:
                 if req.role:
                     d["role"] = req.role
                     d["criticality"], d["vulnerability"] = ROLE_DEFAULTS.get(req.role, (crit, vuln))
+                if cleaned_url != prev_url or was_offline:
+                    d["reach_checked_mono"] = 0.0
+                    should_probe = bool(cleaned_url)
 
             d["url"] = cleaned_url
             d["ip"] = req.ip or d.get("ip") or "127.0.0.1"
             d["last_seen"] = now_wall
             d["online"] = True
+            if cleaned_url is None:
+                d["reachable_from_engine"] = False
+                d["reach_error"] = "No endpoint callback URL provided"
+                d["reach_warning"] = f"{req.id} registered without a callback URL."
 
             if is_new:
                 self._append_audit_locked("endpoint", "register", req.id, "online", f"Monitored Endpoint joined: {req.id} ({req.role}) at {d['ip']}")
@@ -1002,7 +1147,11 @@ class SimBridge:
                 self._append_audit_locked("endpoint", "reconnect", req.id, "online", f"Monitored Endpoint reconnected: {req.id}")
                 self._emit_locked("sim_node_state", {"device_id": req.id, "state": d["status"], "online": True})
 
-            return {"state": str(d["status"])}
+            state_out = str(d["status"])
+
+        if should_probe and cleaned_url:
+            self._trigger_reachback(req.id, cleaned_url)
+        return {"state": state_out}
 
     def ingest(self, req: IngestIn) -> dict[str, int]:
         now_wall = time.time()
@@ -1213,6 +1362,7 @@ class SimBridge:
     def _maintenance_tick(self) -> None:
         now_wall = time.time()
         now_mono = time.monotonic()
+        due_reachbacks: list[tuple[str, str]] = []
         with self._lock:
             # 1. Flush batched sim_telemetry at <= 2 broadcasts/sec (0.5 s interval)
             if self._telemetry_batch and (now_mono - self._last_telemetry_flush_mono) >= 0.5:
@@ -1229,6 +1379,7 @@ class SimBridge:
             # 2. Check stale physical endpoints (offline after 10 s without heartbeat)
             forecast_needs_refresh = False
             predicted_id = (self._incident or {}).get("predicted", {}).get("id") if self._incident else None
+            reach_interval = float(self.config.get("reachback_interval_s", 10.0))
             for dev in self._devices.values():
                 if dev.get("virtual"):
                     continue
@@ -1241,6 +1392,10 @@ class SimBridge:
                     self._emit_locked("sim_node_state", {"device_id": dev["id"], "state": dev["status"], "online": False})
                     if predicted_id == dev["id"]:
                         forecast_needs_refresh = True
+                elif is_on and dev.get("url") and dev["id"] not in self._reachback_in_flight:
+                    last_rc = float(dev.get("reach_checked_mono", 0.0))
+                    if (now_mono - last_rc) >= reach_interval:
+                        due_reachbacks.append((dev["id"], str(dev["url"])))
 
             if forecast_needs_refresh:
                 self._refresh_forecast_on_topology_change_locked()
@@ -1250,6 +1405,9 @@ class SimBridge:
                 last_act = float(self._incident.get("last_activity_mono", now_mono))
                 if (now_mono - last_act) >= float(self.config["quiet_close_s"]):
                     self._close_incident_locked("quiet_timeout")
+
+        for dev_id, url in due_reachbacks:
+            self._trigger_reachback(dev_id, url)
 
     def _bg_loop(self) -> None:
         while not self._stop_event.is_set():
@@ -1354,7 +1512,7 @@ class SimBridge:
                 atk_prob = base_prob
                 risk_lvl = dyn["risk_level"]
 
-            item = {k: v for k, v in d.items() if k != "url"}
+            item = {k: v for k, v in d.items() if k not in ("url", "reach_checked_mono")}
             item["online"] = online
             item["state"] = d["status"]
             item["anomaly_boost"] = boost
@@ -1374,6 +1532,12 @@ class SimBridge:
                 "temporary": True,
             }
 
+        reach_warnings = [
+            str(d["reach_warning"])
+            for d in devs_out
+            if not d.get("virtual") and d.get("online") and d.get("reach_warning")
+        ]
+
         return {
             "now": now_wall,
             "seq": self._seq,
@@ -1391,9 +1555,41 @@ class SimBridge:
             "generator_rate_rps": gen_rate,
             "last_telemetry_ts": self._last_telemetry_wall,
             "engine_lan_ip": self._lan_ip,
+            "engine_lan_ips": list(self._lan_ips),
             "engine_port": self._engine_port,
+            "reachability_warnings": reach_warnings,
             "source_label": "Source: synthetic lab telemetry",
         }
+
+    def get_lab_roster(self) -> list[dict[str, Any]]:
+        """
+        Return online registered Monitored Endpoints for generator discovery.
+        Deliberately excludes criticality, vulnerability, and risk scores (No-Leakage rule).
+        """
+        now_wall = time.time()
+        with self._lock:
+            roster: list[dict[str, Any]] = []
+            for d in self._devices.values():
+                if d.get("virtual") or not d.get("url"):
+                    continue
+                if not self._is_online_locked(d, now_wall):
+                    continue
+                roster.append({
+                    "id": d["id"],
+                    "name": d["name"],
+                    "role": d["role"],
+                    "url": d["url"],
+                    "ip": d.get("ip") or "127.0.0.1",
+                    "last_seen": d.get("last_seen"),
+                    "online": True,
+                    "reachable_from_engine": d.get("reachable_from_engine"),
+                    "reach_error": d.get("reach_error"),
+                    "reach_warning": d.get("reach_warning"),
+                    "reach_rtt_ms": d.get("reach_rtt_ms"),
+                    "reach_checked_at": d.get("reach_checked_at"),
+                })
+            roster.sort(key=lambda r: str(r["id"]))
+            return roster
 
     def get_ping_info(self) -> dict[str, Any]:
         """Return lightweight /sim/ping preflight response."""
@@ -1404,6 +1600,7 @@ class SimBridge:
             "server_time": time.time(),
             "port": self._engine_port,
             "lan_ip": self._lan_ip,
+            "lan_ips": list(self._lan_ips),
         }
 
     def get_state(self) -> dict[str, Any]:
@@ -1500,7 +1697,8 @@ class SimBridge:
                         "criticality": r["criticality"],
                     })
             else:
-                ordered = sorted(st["devices"], key=lambda d: d["dynamic_risk_score"], reverse=True)[:top_k]
+                online_devs = [d for d in st["devices"] if d.get("online", True)]
+                ordered = sorted(online_devs, key=lambda d: d["dynamic_risk_score"], reverse=True)[:top_k]
                 for rank, d in enumerate(ordered, 1):
                     preds.append({
                         "device_id": d["id"],

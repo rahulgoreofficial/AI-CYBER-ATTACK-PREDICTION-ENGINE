@@ -129,6 +129,16 @@ export async function fetchSimState() {
   return data;
 }
 
+export async function pingSimEngine() {
+  const { data } = await api.get('/sim/ping', { timeout: 3000 });
+  return data;
+}
+
+export async function fetchSimRoster() {
+  const { data } = await api.get('/sim/lab/roster', { timeout: 3000 });
+  return data;
+}
+
 export async function updateSimConfig(config) {
   const { data } = await api.post('/sim/config', config, { timeout: 4000 });
   return data;

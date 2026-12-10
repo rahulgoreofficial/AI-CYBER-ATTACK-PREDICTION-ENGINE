@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 import json
 import os
@@ -46,16 +47,137 @@ RECON_PORTS: list[int] = [
 MIN_EVENT_GAP_SECONDS = 0.508
 SLIDING_WINDOW_SECONDS = 1.02
 HTTP_TIMEOUT = (2.0, 3.0)
+ROSTER_POLL_INTERVAL_SECONDS = 2.0
+BACKOFF_SCHEDULE_SECONDS = (1.0, 1.0, 2.0, 2.0, 5.0)
+DEFAULT_ANNOUNCE_PORT = 9099
 BASE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
 STATIC_INDEX_PATH = BASE_DIR / "static" / "index.html"
+SETTINGS_PATH = BASE_DIR / ".attacker_settings.json"
 
 
-def default_engine_url() -> str:
-    raw = os.environ.get("CYBERSHIELD_ENGINE_URL", "http://127.0.0.1:8000").strip()
+def _settings_path() -> Path:
+    env_p = os.environ.get("CYBERSHIELD_ATTACKER_SETTINGS_PATH", "").strip()
+    return Path(env_p) if env_p else SETTINGS_PATH
+
+
+def _load_saved_engine_url() -> str | None:
+    p = _settings_path()
+    if not p.exists():
+        return None
     try:
-        return validate_http_url(raw)
+        data = json.loads(p.read_text(encoding="utf-8"))
+        raw = str(data.get("engine_url") or "").strip()
+        return validate_http_url(raw) if raw else None
     except Exception:
-        return "http://127.0.0.1:8000"
+        return None
+
+
+def _save_engine_url(url: str) -> None:
+    try:
+        _settings_path().write_text(json.dumps({"engine_url": url}, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def default_engine_url() -> str | None:
+    raw = os.environ.get("CYBERSHIELD_ENGINE_URL", "").strip()
+    if raw:
+        try:
+            return validate_http_url(raw)
+        except Exception:
+            return None
+    return _load_saved_engine_url()
+
+
+def is_loopback_host(host: str) -> bool:
+    h = (host or "").strip().lower()
+    return h in ("127.0.0.1", "localhost", "::1") or h.startswith("127.")
+
+
+def detect_ip_toward(toward_host: str | None = None, toward_port: int = 8000) -> str:
+    """Detect local outbound IPv4 address toward `toward_host:toward_port` (no packets sent)."""
+    if toward_host and is_loopback_host(toward_host):
+        return "127.0.0.1"
+    probe_host = "10.254.254.254"
+    if toward_host and toward_host.strip():
+        try:
+            probe_host = socket.gethostbyname(toward_host.strip())
+        except Exception:
+            probe_host = toward_host.strip()
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        sock.settimeout(0.5)
+        sock.connect((probe_host, int(toward_port or 8000)))
+        ip = sock.getsockname()[0]
+        if ip:
+            return str(ip)
+    except Exception:
+        pass
+    finally:
+        try:
+            sock.close()
+        except Exception:
+            pass
+    for ip in enumerate_lan_ips():
+        if not is_loopback_host(ip):
+            return ip
+    return "127.0.0.1"
+
+
+def enumerate_lan_ips(toward_host: str | None = None, toward_port: int = 8000) -> list[str]:
+    """Return unique non-loopback local IPv4 addresses, putting the engine-routed IP first."""
+    ips: list[str] = []
+    seen: set[str] = set()
+    if toward_host and not is_loopback_host(toward_host):
+        pref = detect_ip_toward(toward_host, toward_port)
+        if pref and not is_loopback_host(pref):
+            seen.add(pref)
+            ips.append(pref)
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addr = str(info[4][0])
+            if addr and not is_loopback_host(addr) and addr not in seen:
+                seen.add(addr)
+                ips.append(addr)
+    except Exception:
+        pass
+    return ips or ["127.0.0.1"]
+
+
+def classify_ip_warning(ip: str, engine_url: str | None = None) -> tuple[str, str | None]:
+    """Classify advertised IP and return (category, warning_or_none)."""
+    addr = (ip or "").strip()
+    engine_host = (urlsplit(engine_url).hostname or "").lower() if engine_url else ""
+    if is_loopback_host(addr):
+        if engine_url and not is_loopback_host(engine_host):
+            return (
+                "loopback",
+                f"Engine URL is remote ({engine_url}) but generator advertised IP is loopback ({addr}); pass --advertise-ip <LAN_IP>.",
+            )
+        return ("loopback_local", None)
+    if addr.startswith("169.254."):
+        return (
+            "link_local",
+            f"Advertised IP {addr} is link-local (169.254.x.x, no DHCP lease — wrong adapter). Pass --advertise-ip <LAN_IP>.",
+        )
+    if addr.startswith(("192.168.56.", "192.168.99.")):
+        return (
+            "virtual_adapter",
+            f"Advertised IP {addr} looks like a VirtualBox/Docker host-only adapter. Pass --advertise-ip <WiFi_LAN_IP> if unreachable.",
+        )
+    if addr.startswith("172."):
+        parts = addr.split(".")
+        if len(parts) >= 2 and parts[1].isdigit() and 16 <= int(parts[1]) <= 31:
+            return (
+                "rfc1918_172",
+                f"Advertised IP {addr} is 172.16-31.x.x (WSL/Hyper-V/Docker or phone hotspot). Verify adapter or pass --advertise-ip <LAN_IP>.",
+            )
+    if addr.startswith(("10.", "192.168.")):
+        return ("private_lan", None)
+    return (
+        "unusual",
+        f"Advertised IP {addr} is unusual; verify adapter or pass --advertise-ip <LAN_IP>.",
+    )
 
 
 def _classify_http_failure(
@@ -130,21 +252,12 @@ def _classify_http_failure(
     )
 
 
-def detect_local_ip() -> str:
-    """Detect primary LAN IP via UDP connect trick (no packets sent), fallback 127.0.0.1."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        sock.settimeout(0.5)
-        sock.connect(("8.8.8.8", 80))
-        ip = sock.getsockname()[0]
-        return ip or "127.0.0.1"
-    except Exception:
-        return "127.0.0.1"
-    finally:
-        try:
-            sock.close()
-        except Exception:
-            pass
+def detect_local_ip(engine_url: str | None = None) -> str:
+    """Detect local IP routed toward engine host (no packets sent), fallback 127.0.0.1."""
+    if engine_url:
+        parsed = urlsplit(engine_url)
+        return detect_ip_toward(parsed.hostname, parsed.port or 8000)
+    return detect_ip_toward()
 
 
 def validate_http_url(raw: str) -> str:
@@ -317,14 +430,18 @@ class AttackerRuntime:
         self,
         src_ip: str,
         default_engine: str,
-        default_victim: str,
+        default_victim: str = "",
         proxy: str | None = None,
+        listen_announce: bool = False,
+        announce_port: int = DEFAULT_ANNOUNCE_PORT,
     ) -> None:
         self._lock = threading.RLock()
         self.src_ip = src_ip
         self.default_engine = validate_http_url(default_engine)
-        self.default_victim = validate_http_url(default_victim)
+        self.default_victim = validate_http_url(default_victim) if (default_victim and default_victim.strip()) else ""
         self.proxy = validate_http_url(proxy) if proxy else None
+        self.listen_announce = bool(listen_announce)
+        self.announce_port = int(announce_port)
 
         self._session = requests.Session()
         if self.proxy:
@@ -333,6 +450,8 @@ class AttackerRuntime:
         else:
             self._session.trust_env = False
             self._session.proxies = {}
+
+        self._ip_category, self._ip_warning = classify_ip_warning(self.src_ip, self.default_engine)
 
         self._version = 0
         self._running = False
@@ -359,6 +478,7 @@ class AttackerRuntime:
         self._target_info: dict[str, Any] | None = None
         self._last_summary: dict[str, Any] | None = None
 
+        self._active_engine_url = self.default_engine
         self._doctor_url = self.default_engine
         self._doctor_connected = False
         self._doctor_service: str | None = None
@@ -370,18 +490,30 @@ class AttackerRuntime:
         self._doctor_last_hint: str | None = None
         self._doctor_status_code: int | None = None
 
+        self._manual_endpoints: dict[str, dict[str, Any]] = {}
+        self._udp_endpoints: dict[str, dict[str, Any]] = {}
+        self._roster: list[dict[str, Any]] = []
+        self._roster_error: str | None = None
+        self._roster_sig: str = ""
+
         self._ingest_times: deque[float] = deque(maxlen=16)
         self._hit_times: deque[float] = deque(maxlen=16)
 
         self._stop_event = threading.Event()
         self._shutdown_event = threading.Event()
+        self._roster_wakeup = threading.Event()
         self._worker_thread: threading.Thread | None = None
         self._poller_thread: threading.Thread | None = None
         self._preflight_thread: threading.Thread | None = None
+        self._roster_thread: threading.Thread | None = None
+        self._announce_rx_thread: threading.Thread | None = None
 
     def _build_doctor_locked(self) -> dict[str, Any]:
         return {
             "engine_url": self._doctor_url,
+            "advertised_ip": self.src_ip,
+            "ip_category": self._ip_category,
+            "ip_warning": self._ip_warning,
             "connected": self._doctor_connected,
             "service": self._doctor_service,
             "engine_lan_ip": self._doctor_lan_ip,
@@ -420,7 +552,13 @@ class AttackerRuntime:
                 "phase": self._phase,
                 "log": list(self._log),
                 "src_ip": self.src_ip,
+                "advertised_ip": self.src_ip,
+                "ip_warning": self._ip_warning,
+                "announce_listening": self.listen_announce,
+                "announce_port": self.announce_port,
                 "doctor": self._build_doctor_locked(),
+                "roster": [dict(r) for r in self._roster],
+                "roster_error": self._roster_error,
                 "stats": {
                     "events_sent": self._events_sent,
                     "records_sent_ok": self._events_sent,
@@ -495,6 +633,7 @@ class AttackerRuntime:
 
         rtt_ms = round((time.monotonic() - t0) * 1000.0, 1)
         with self._lock:
+            self._active_engine_url = target_url
             self._doctor_url = target_url
             self._doctor_rtt_ms = rtt_ms
             self._doctor_status_code = status_code
@@ -511,28 +650,276 @@ class AttackerRuntime:
                 self._doctor_last_error = reason
                 self._doctor_last_hint = hint
             self._version += 1
-            return self._build_doctor_locked()
+            doc_out = self._build_doctor_locked()
+        self._roster_wakeup.set()
+        return doc_out
 
-    def start_startup_preflight(self) -> None:
-        if self._preflight_thread and self._preflight_thread.is_alive():
+    def _verify_endpoint_direct(self, url: str) -> dict[str, Any]:
+        """Verify GET {url}/status directly outside lock, checking sim_demo_victim handshake."""
+        t0 = time.monotonic()
+        try:
+            resp = self._session.get(f"{url.rstrip('/')}/status", timeout=HTTP_TIMEOUT)
+            rtt_ms = round((time.monotonic() - t0) * 1000.0, 1)
+            if resp.status_code != 200:
+                return {"reachable": False, "error": f"HTTP {resp.status_code}", "rtt_ms": rtt_ms, "mode": None, "data": None}
+            body = resp.json()
+            if not isinstance(body, dict) or body.get("sim_demo_victim") is not True:
+                return {"reachable": False, "error": "Missing sim_demo_victim handshake", "rtt_ms": rtt_ms, "mode": None, "data": None}
+            return {
+                "reachable": True,
+                "error": None,
+                "rtt_ms": rtt_ms,
+                "mode": str(body.get("mode", "normal")),
+                "data": body,
+            }
+        except requests.RequestException as exc:
+            _, reason, _hint = _classify_http_failure(exc=exc)
+            return {"reachable": False, "error": reason, "rtt_ms": None, "mode": None, "data": None}
+        except Exception:
+            return {"reachable": False, "error": "Invalid JSON on /status", "rtt_ms": None, "mode": None, "data": None}
+
+    def refresh_roster_once(self) -> list[dict[str, Any]]:
+        """Poll engine /sim/lab/roster, merge UDP/manual endpoints, verify each via GET /status."""
+        with self._lock:
+            engine_url = self._active_engine_url
+            manual_snap = dict(self._manual_endpoints)
+            now_wall = time.time()
+            udp_snap = {
+                k: dict(v)
+                for k, v in self._udp_endpoints.items()
+                if (now_wall - float(v.get("ts", 0.0))) < 10.0
+            }
+            if len(udp_snap) != len(self._udp_endpoints):
+                self._udp_endpoints = dict(udp_snap)
+
+        eng_rows: list[dict[str, Any]] = []
+        roster_err: str | None = None
+        roster_ok = False
+        eng_rtt: float | None = None
+        eng_code: int | None = None
+        t0 = time.monotonic()
+        try:
+            resp = self._session.get(f"{engine_url}/sim/lab/roster", timeout=HTTP_TIMEOUT)
+            eng_rtt = round((time.monotonic() - t0) * 1000.0, 1)
+            eng_code = resp.status_code
+            if resp.status_code == 200:
+                parsed = resp.json()
+                if isinstance(parsed, list):
+                    eng_rows = [r for r in parsed if isinstance(r, dict) and r.get("url")]
+                    roster_ok = True
+                else:
+                    roster_err = "Invalid roster JSON"
+            elif resp.status_code == 404:
+                roster_err = "Engine lacks /sim/lab/roster (mock or legacy engine)"
+            else:
+                _, roster_err, _ = _classify_http_failure(status_code=resp.status_code, body_text=resp.text[:256])
+        except Exception as exc:
+            eng_rtt = round((time.monotonic() - t0) * 1000.0, 1)
+            _, roster_err, _ = _classify_http_failure(exc=exc)
+
+        merged_by_url: dict[str, dict[str, Any]] = {}
+        for row in eng_rows:
+            try:
+                u = validate_http_url(str(row["url"]))
+            except ValueError:
+                continue
+            merged_by_url[u] = {
+                "id": str(row.get("id") or u),
+                "name": str(row.get("name") or row.get("id") or u),
+                "role": str(row.get("role") or "workstation"),
+                "url": u,
+                "ip": str(row.get("ip") or ""),
+                "last_seen": row.get("last_seen"),
+                "online": bool(row.get("online", True)),
+                "source": "engine_roster",
+                "reachable_from_engine": row.get("reachable_from_engine"),
+                "engine_reach_error": row.get("reach_error"),
+            }
+
+        for u, row in udp_snap.items():
+            if u not in merged_by_url:
+                merged_by_url[u] = {
+                    "id": str(row.get("id") or u),
+                    "name": str(row.get("name") or row.get("id") or u),
+                    "role": str(row.get("role") or "workstation"),
+                    "url": u,
+                    "ip": str(row.get("ip") or ""),
+                    "last_seen": row.get("ts"),
+                    "online": True,
+                    "source": "udp_announce",
+                    "reachable_from_engine": None,
+                    "engine_reach_error": "not yet in engine roster",
+                }
+
+        for u, row in manual_snap.items():
+            if u not in merged_by_url:
+                merged_by_url[u] = {
+                    "id": str(row.get("device_id") or u),
+                    "name": str(row.get("name") or row.get("device_id") or u),
+                    "role": str(row.get("role") or "workstation"),
+                    "url": u,
+                    "ip": str(row.get("ip") or ""),
+                    "last_seen": now_wall,
+                    "online": True,
+                    "source": "manual",
+                    "reachable_from_engine": None,
+                    "engine_reach_error": "added manually",
+                }
+
+        urls = list(merged_by_url.keys())[:32]
+        checks: dict[str, dict[str, Any]] = {}
+        if len(urls) == 1:
+            checks[urls[0]] = self._verify_endpoint_direct(urls[0])
+        elif len(urls) > 1:
+            with ThreadPoolExecutor(max_workers=min(8, len(urls))) as pool:
+                futs = {pool.submit(self._verify_endpoint_direct, u): u for u in urls}
+                for fut, u in futs.items():
+                    checks[u] = fut.result()
+
+        items_out: list[dict[str, Any]] = []
+        for u in urls:
+            entry = merged_by_url[u]
+            chk = checks[u]
+            body = chk.get("data") or {}
+            items_out.append({
+                "id": str(body.get("device_id") or entry["id"]),
+                "name": str(body.get("name") or entry["name"]),
+                "role": str(body.get("role") or entry["role"]),
+                "url": u,
+                "ip": str(body.get("ip") or entry["ip"]),
+                "last_seen": entry["last_seen"],
+                "online": entry["online"],
+                "source": entry["source"],
+                "mode": chk["mode"] or "unreachable",
+                "reachable_from_engine": entry["reachable_from_engine"],
+                "engine_reach_error": entry["engine_reach_error"],
+                "reachable_from_generator": bool(chk["reachable"]),
+                "generator_reach_error": chk["error"],
+                "generator_rtt_ms": chk["rtt_ms"],
+            })
+
+        items_out.sort(key=lambda x: (str(x["id"]), str(x["url"])))
+        sig = json.dumps(
+            [
+                (
+                    i["id"], i["url"], i["source"], i["mode"],
+                    i["reachable_from_engine"], i["engine_reach_error"],
+                    i["reachable_from_generator"], i["generator_reach_error"],
+                )
+                for i in items_out
+            ],
+            sort_keys=True,
+        )
+
+        with self._lock:
+            changed = (sig != self._roster_sig) or (roster_err != self._roster_error)
+            self._roster = items_out
+            self._roster_error = roster_err
+            self._roster_sig = sig
+            if not self._running and roster_ok:
+                self._doctor_connected = True
+                self._doctor_last_ok_ts = time.time()
+                self._doctor_last_error = None
+                self._doctor_last_hint = None
+                self._doctor_status_code = eng_code
+                self._doctor_rtt_ms = eng_rtt
+            elif not self._running and not roster_ok and eng_code != 404 and roster_err:
+                self._doctor_connected = False
+                self._doctor_last_error = roster_err
+                self._doctor_rtt_ms = eng_rtt
+            if changed:
+                self._version += 1
+        return items_out
+
+    def _roster_loop(self) -> None:
+        fail_streak = 0
+        while not self._shutdown_event.is_set():
+            try:
+                self.refresh_roster_once()
+                if self._roster_error and self._roster_error != "Engine lacks /sim/lab/roster (mock or legacy engine)":
+                    fail_streak += 1
+                    idx = min(fail_streak - 1, len(BACKOFF_SCHEDULE_SECONDS) - 1)
+                    wait_s = BACKOFF_SCHEDULE_SECONDS[idx]
+                else:
+                    fail_streak = 0
+                    wait_s = ROSTER_POLL_INTERVAL_SECONDS
+            except Exception:
+                fail_streak += 1
+                wait_s = BACKOFF_SCHEDULE_SECONDS[min(fail_streak - 1, len(BACKOFF_SCHEDULE_SECONDS) - 1)]
+            self._roster_wakeup.wait(wait_s)
+            self._roster_wakeup.clear()
+
+    def _announce_rx_loop(self) -> None:
+        """Optional listener for UDP JSON beacons from endpoints (off by default)."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        try:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            sock.bind(("", self.announce_port))
+            sock.settimeout(0.5)
+        except Exception:
+            try:
+                sock.close()
+            except Exception:
+                pass
             return
 
-        def _run() -> None:
+        try:
+            while not self._shutdown_event.is_set():
+                try:
+                    raw, _addr = sock.recvfrom(4096)
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                try:
+                    msg = json.loads(raw.decode("utf-8", errors="replace"))
+                    if not isinstance(msg, dict) or not msg.get("url"):
+                        continue
+                    cleaned = validate_http_url(str(msg["url"]))
+                    with self._lock:
+                        self._udp_endpoints[cleaned] = {
+                            "id": str(msg.get("id") or cleaned),
+                            "name": str(msg.get("name") or msg.get("id") or cleaned),
+                            "role": str(msg.get("role") or "workstation"),
+                            "ip": str(msg.get("ip") or ""),
+                            "url": cleaned,
+                            "ts": time.time(),
+                        }
+                    self._roster_wakeup.set()
+                except Exception:
+                    continue
+        finally:
             try:
-                doc = self.preflight_engine(self.default_engine)
-                if doc.get("connected"):
-                    print(
-                        f"[PREFLIGHT] Engine OK: {doc['engine_url']} ({doc.get('service')}, {doc.get('rtt_ms')} ms)"
-                    )
-                else:
-                    print(
-                        f"[PREFLIGHT] Engine UNREACHABLE: {doc['engine_url']} -> {doc.get('last_error')} | Hint: {doc.get('last_hint')}"
-                    )
+                sock.close()
             except Exception:
                 pass
 
-        self._preflight_thread = threading.Thread(target=_run, name="attacker-preflight", daemon=True)
-        self._preflight_thread.start()
+    def start_startup_preflight(self) -> None:
+        if not (self._preflight_thread and self._preflight_thread.is_alive()):
+            def _run() -> None:
+                try:
+                    doc = self.preflight_engine(self.default_engine)
+                    if doc.get("connected"):
+                        print(
+                            f"[PREFLIGHT] Engine: {doc['engine_url']} reachable ({doc.get('service')}, {doc.get('rtt_ms')} ms)"
+                        )
+                    else:
+                        print(
+                            f"[PREFLIGHT] Engine: {doc['engine_url']} NOT reachable: {doc.get('last_error')} | Hint: {doc.get('last_hint')}"
+                        )
+                except Exception:
+                    pass
+
+            self._preflight_thread = threading.Thread(target=_run, name="attacker-preflight", daemon=True)
+            self._preflight_thread.start()
+
+        if not (self._roster_thread and self._roster_thread.is_alive()):
+            self._roster_thread = threading.Thread(target=self._roster_loop, name="attacker-roster-poller", daemon=True)
+            self._roster_thread.start()
+
+        if self.listen_announce and not (self._announce_rx_thread and self._announce_rx_thread.is_alive()):
+            self._announce_rx_thread = threading.Thread(target=self._announce_rx_loop, name="attacker-udp-rx", daemon=True)
+            self._announce_rx_thread.start()
 
     def probe_victim(self, victim_url: str) -> dict[str, Any]:
         cleaned = validate_http_url(victim_url)
@@ -548,13 +935,18 @@ class AttackerRuntime:
             raise HTTPException(status_code=400, detail="Target returned invalid JSON")
         if not isinstance(data, dict) or data.get("sim_demo_victim") is not True:
             raise HTTPException(status_code=400, detail="Target is not a Demo Victim App - refusing.")
-        return {
+        info = {
             "device_id": str(data.get("device_id", "")),
             "role": str(data.get("role", "workstation")),
             "ip": str(data.get("ip", "")),
             "mode": str(data.get("mode", "normal")),
             "name": str(data.get("name", data.get("device_id", "Target"))),
         }
+        with self._lock:
+            self._manual_endpoints[cleaned] = dict(info)
+            self._version += 1
+        self._roster_wakeup.set()
+        return info
 
     def start(self, req: StartRequest) -> dict[str, Any]:
         if req.scenario not in VALID_SCENARIOS:
@@ -595,6 +987,7 @@ class AttackerRuntime:
             self._ports_probed_set = set()
             self._hits_accepted = 0
             self._hits_blocked = 0
+            self._active_engine_url = engine_url
             self._doctor_url = engine_url
             self._target_isolated = target_info.get("mode") == "isolated"
             self._defender_detected = False
@@ -645,12 +1038,17 @@ class AttackerRuntime:
     def shutdown(self) -> None:
         self._shutdown_event.set()
         self._stop_event.set()
+        self._roster_wakeup.set()
         if self._worker_thread and self._worker_thread.is_alive():
             self._worker_thread.join(timeout=2.0)
         if self._poller_thread and self._poller_thread.is_alive():
             self._poller_thread.join(timeout=2.0)
         if self._preflight_thread and self._preflight_thread.is_alive():
             self._preflight_thread.join(timeout=1.5)
+        if self._roster_thread and self._roster_thread.is_alive():
+            self._roster_thread.join(timeout=2.0)
+        if self._announce_rx_thread and self._announce_rx_thread.is_alive():
+            self._announce_rx_thread.join(timeout=1.5)
         try:
             self._session.close()
         except Exception:
@@ -1036,11 +1434,12 @@ runtime: AttackerRuntime | None = None
 def get_runtime() -> AttackerRuntime:
     global runtime
     if runtime is None:
-        ip = detect_local_ip()
+        eng_url = default_engine_url() or "http://127.0.0.1:8000"
+        ip = detect_local_ip(eng_url)
         runtime = AttackerRuntime(
             src_ip=ip,
-            default_engine=default_engine_url(),
-            default_victim="http://127.0.0.1:9001",
+            default_engine=eng_url,
+            default_victim=os.environ.get("CYBERSHIELD_VICTIM_URL", "").strip(),
         )
     return runtime
 
@@ -1091,10 +1490,12 @@ def index() -> HTMLResponse:
 
 
 @app.get("/api/config")
-def api_config() -> dict[str, str]:
+def api_config() -> dict[str, Any]:
     rt = get_runtime()
     return {
         "src_ip": rt.src_ip,
+        "advertised_ip": rt.src_ip,
+        "ip_warning": rt._ip_warning,
         "default_engine": rt.default_engine,
         "default_victim": rt.default_victim,
     }
@@ -1172,38 +1573,92 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="CyberShield AI — Attacker Simulator (Simulation Only)")
     parser.add_argument("--port", type=int, default=9002, help="HTTP port (default 9002)")
     parser.add_argument("--host", default="0.0.0.0", help="Bind host (default 0.0.0.0)")
-    parser.add_argument("--public-ip", default=None, help="Override advertised source IP")
+    parser.add_argument("--advertise-ip", dest="advertise_ip", default=None, help="Override advertised source LAN IP")
+    parser.add_argument("--public-ip", dest="public_ip", default=None, help="Alias for --advertise-ip")
     parser.add_argument(
         "--engine",
-        default=default_engine_url(),
-        help="Default engine URL in UI (default CYBERSHIELD_ENGINE_URL or http://127.0.0.1:8000)",
+        default=None,
+        help="Engine base URL (required unless CYBERSHIELD_ENGINE_URL or saved setting exists, e.g. http://192.168.1.10:8000)",
     )
-    parser.add_argument("--victim", default="http://127.0.0.1:9001", help="Default target URL in UI")
+    parser.add_argument("--victim", default="", help="Optional initial target URL (or discover endpoints via /sim/lab/roster)")
     parser.add_argument("--proxy", default=None, help="Optional HTTP proxy URL (off by default)")
+    parser.add_argument("--save-engine", action="store_true", help="Save --engine URL inside local .attacker_settings.json")
+    parser.add_argument("--listen-announce", action="store_true", help="Listen for optional UDP JSON broadcasts on --announce-port")
+    parser.add_argument("--announce-port", type=int, default=DEFAULT_ANNOUNCE_PORT, help="UDP discovery port (default 9099)")
     return parser.parse_args()
 
 
 def main() -> None:
     global runtime
     args = parse_args()
-    lan_ip = args.public_ip.strip() if args.public_ip else detect_local_ip()
-    default_engine = validate_http_url(args.engine)
-    default_victim = validate_http_url(args.victim)
+    raw_engine = args.engine if args.engine else default_engine_url()
+    if not raw_engine:
+        print(
+            "[attacker] ERROR: --engine http://<MAIN_PC_IP>:8000 is required "
+            "(no CYBERSHIELD_ENGINE_URL env var or saved setting found). Refusing silent loopback default.",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
+    default_engine = validate_http_url(raw_engine)
+    raw_victim = (args.victim or "").strip() or os.environ.get("CYBERSHIELD_VICTIM_URL", "").strip()
+    default_victim = validate_http_url(raw_victim) if raw_victim else ""
+
+    explicit_adv = (
+        (args.advertise_ip or "").strip()
+        or (args.public_ip or "").strip()
+        or os.environ.get("CYBERSHIELD_ADVERTISE_IP", "").strip()
+        or os.environ.get("CYBERSHIELD_PUBLIC_IP", "").strip()
+    )
+    parsed_eng = urlsplit(default_engine)
+    eng_host = (parsed_eng.hostname or "").lower()
+    if is_loopback_host(eng_host):
+        victim_host = (urlsplit(default_victim).hostname or "").lower() if default_victim else ""
+        if (explicit_adv and not is_loopback_host(explicit_adv)) or (victim_host and not is_loopback_host(victim_host)):
+            print(
+                f"[attacker] ERROR: --engine is loopback ({default_engine}) while LAN target/IP was supplied "
+                f"(victim={default_victim or 'none'}, advertise_ip={explicit_adv or 'none'}). "
+                "Pass --engine http://<MAIN_PC_IP>:8000.",
+                file=sys.stderr,
+            )
+            sys.exit(2)
+
+    lan_ip = explicit_adv if explicit_adv else detect_local_ip(default_engine)
+    if args.save_engine:
+        _save_engine_url(default_engine)
+
+    all_lan_ips = enumerate_lan_ips(parsed_eng.hostname, parsed_eng.port or 8000)
+    if lan_ip and not is_loopback_host(lan_ip) and lan_ip not in all_lan_ips:
+        all_lan_ips.insert(0, lan_ip)
+
     runtime = AttackerRuntime(
         src_ip=lan_ip,
         default_engine=default_engine,
         default_victim=default_victim,
         proxy=args.proxy,
+        listen_announce=args.listen_announce,
+        announce_port=args.announce_port,
     )
+
+    doc = runtime.preflight_engine(default_engine)
 
     print("=" * 68)
     print("CyberShield AI — SYNTHETIC TELEMETRY GENERATOR (SIMULATION ONLY)")
-    print(f"Source IP : {runtime.src_ip}")
-    print(f"Engine URL: {runtime.default_engine}")
-    print(f"Target URL: {runtime.default_victim}")
-    print(f"Listening : http://{args.host}:{args.port}")
-    print(f"Local URL : http://127.0.0.1:{args.port}")
-    print(f"LAN URL   : http://{lan_ip}:{args.port}")
+    print(f"Source IP     : {runtime.src_ip}")
+    print(f"Engine URL    : {runtime.default_engine}")
+    if doc.get("connected"):
+        print(f"Engine: {runtime.default_engine} reachable ({doc.get('rtt_ms')} ms)")
+    else:
+        print(f"Engine: {runtime.default_engine} NOT reachable: {doc.get('last_error')} ({doc.get('last_hint')})")
+    print(f"Target URL    : {runtime.default_victim or '(auto-discover via Engine /sim/lab/roster)'}")
+    print(f"Listening     : http://{args.host}:{args.port}")
+    print(f"Local URL     : http://127.0.0.1:{args.port}")
+    for lip in all_lan_ips:
+        print(f"LAN URL       : http://{lip}:{args.port}")
+    if runtime._ip_warning:
+        print(f"[!] WARNING: {runtime._ip_warning}")
+    if args.listen_announce:
+        print(f"UDP Announce  : listening on :{args.announce_port}")
     print("=" * 68)
 
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
