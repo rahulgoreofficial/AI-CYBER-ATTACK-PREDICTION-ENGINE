@@ -73,3 +73,5 @@ logs/
 *.tmp
 *.temp
 start guide.txt
+cybershield_sim/**/.attacker_settings.json
+cybershield_sim/**/.target_settings.json
