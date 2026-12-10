@@ -7,9 +7,11 @@ Mounts the live 3-device simulation engine contract on the main FastAPI backend.
 from __future__ import annotations
 
 from pathlib import Path as FsPath
-from fastapi import APIRouter, Path
+from typing import Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, Path
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 
+from backend.app.services.lab_config import CONTROL_TOKEN_HEADER, verify_control_secret
 from backend.app.services.live_evaluator import EvalHopIn
 from backend.app.services.sim_bridge import (
     ConfigIn,
@@ -19,6 +21,14 @@ from backend.app.services.sim_bridge import (
 )
 
 router = APIRouter(prefix="/sim", tags=["Live Simulation"])
+
+
+def _require_control_token(
+    lab_token: Optional[str] = Header(default=None, alias=CONTROL_TOKEN_HEADER),
+) -> None:
+    """Enforce optional shared secret configured in config/lab.yaml or CYBERSHIELD_LAB_TOKEN."""
+    if not verify_control_secret(lab_token):
+        raise HTTPException(status_code=403, detail=f"Invalid or missing {CONTROL_TOKEN_HEADER}")
 
 
 @router.get("/ping")
@@ -57,25 +67,25 @@ def sim_config(req: ConfigIn) -> dict:
     return get_sim_bridge().set_config(req)
 
 
-@router.post("/isolate/{dev_id}")
+@router.post("/isolate/{dev_id}", dependencies=[Depends(_require_control_token)])
 def sim_isolate(dev_id: str = Path(..., min_length=1, max_length=128)) -> dict:
     """Virtually isolate a lab device and notify the endpoint."""
     return get_sim_bridge().isolate_device(dev_id)
 
 
-@router.post("/restore/{dev_id}")
+@router.post("/restore/{dev_id}", dependencies=[Depends(_require_control_token)])
 def sim_restore(dev_id: str = Path(..., min_length=1, max_length=128)) -> dict:
     """Restore a single isolated lab device back to normal state."""
     return get_sim_bridge().restore_device(dev_id)
 
 
-@router.post("/restore-all")
+@router.post("/restore-all", dependencies=[Depends(_require_control_token)])
 def sim_restore_all() -> dict:
     """Restore all lab devices and close the active incident."""
     return get_sim_bridge().restore_all()
 
 
-@router.post("/reset")
+@router.post("/reset", dependencies=[Depends(_require_control_token)])
 def sim_reset() -> dict:
     """Reset simulation windows, incidents, and device states cleanly."""
     return get_sim_bridge().reset()

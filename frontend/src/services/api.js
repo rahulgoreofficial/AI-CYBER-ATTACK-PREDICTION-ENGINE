@@ -18,6 +18,19 @@ const api = axios.create({
   headers: { 'Content-Type': 'application/json' },
 });
 
+api.interceptors.request.use((config) => {
+  try {
+    const tok = isBrowser ? window.localStorage.getItem('cybershield_lab_token') : null;
+    if (tok && tok.trim()) {
+      config.headers = config.headers || {};
+      config.headers['X-CyberShield-Lab-Token'] = tok.trim();
+    }
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+  return config;
+});
+
 // ── Network ──────────────────────────────────────────────────────────────────
 
 export async function fetchNetwork(windowId, source = 'lan') {

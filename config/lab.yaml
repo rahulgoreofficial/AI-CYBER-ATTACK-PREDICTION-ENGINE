@@ -107,6 +107,11 @@ forecast:
     - "markov"
   auto_isolate: false
 
+security:
+  control_secret: null              # Optional shared secret for /control/*, /sim/isolate/*, /sim/restore*, /sim/reset (Override: CYBERSHIELD_LAB_TOKEN)
+  token_header: "X-CyberShield-Lab-Token"
+  lab_prototype_notice: "Lab prototype only; keep shared secrets in env vars, never commit real credentials."
+
 env_overrides:
   CYBERSHIELD_LAB_CONFIG: "Path to alternate YAML lab config (default config/lab.yaml)"
   CYBERSHIELD_ENGINE_URL: "engine.default_url"
@@ -117,3 +122,4 @@ env_overrides:
   CYBERSHIELD_GENERATOR_PORT: "generator.port"
   CYBERSHIELD_VICTIM_URL: "generator.default_victim_url"
   CYBERSHIELD_RATE_CAP_RPS: "generator.rate_cap_rps"
+  CYBERSHIELD_LAB_TOKEN: "security.control_secret"

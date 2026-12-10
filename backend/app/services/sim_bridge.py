@@ -39,9 +39,11 @@ import requests
 from backend.app.services.data_loader import get_data_store
 from backend.app.services.forecast_service import DEFAULT_FORECASTER_DIR, ForecastService
 from backend.app.services.lab_config import (
+    CONTROL_TOKEN_HEADER,
     classify_ip_warning,
     detect_ip_toward,
     enumerate_lan_ips,
+    get_control_secret,
     load_lab_config,
 )
 from backend.app.services.live_evaluator import EvalHopIn, LiveEvaluator
@@ -126,11 +128,16 @@ def detect_lan_ip() -> str:
     return detect_ip_toward()
 
 
-def _direct_http(method: str, url: str, timeout: float = 2.0) -> requests.Response:
+def _direct_http(
+    method: str,
+    url: str,
+    timeout: float = 2.0,
+    headers: Optional[dict[str, str]] = None,
+) -> requests.Response:
     """Execute direct LAN/local HTTP call without env proxy interference."""
     with requests.Session() as sess:
         sess.trust_env = False
-        return sess.request(method, url, timeout=timeout)
+        return sess.request(method, url, timeout=timeout, headers=headers)
 
 
 def _classify_reachback_failure(
@@ -1130,7 +1137,9 @@ class SimBridge:
 
         def _worker() -> None:
             try:
-                _direct_http("POST", f"{url.rstrip('/')}{path}", timeout=2.0)
+                secret = get_control_secret()
+                hdrs = {CONTROL_TOKEN_HEADER: secret} if secret else None
+                _direct_http("POST", f"{url.rstrip('/')}{path}", timeout=2.0, headers=hdrs)
                 with self._lock:
                     self._append_audit_locked("engine", "control_push", str(dev_id), "ok", f"Delivered {path} to {dev_id}")
             except Exception as exc:

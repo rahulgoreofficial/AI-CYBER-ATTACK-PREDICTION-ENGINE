@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import os
 from pathlib import Path
 import socket
@@ -223,4 +224,37 @@ def load_lab_config(config_path: Optional[Path] = None) -> dict[str, Any]:
     if os.environ.get("CYBERSHIELD_PUBLIC_IP") or os.environ.get("CYBERSHIELD_ADVERTISE_IP"):
         eng["advertise_ip"] = (os.environ.get("CYBERSHIELD_ADVERTISE_IP") or os.environ.get("CYBERSHIELD_PUBLIC_IP") or "").strip()
     cfg["engine"] = eng
+    sec = dict(cfg.get("security") or {})
+    if os.environ.get("CYBERSHIELD_LAB_TOKEN") is not None:
+        raw_tok = str(os.environ.get("CYBERSHIELD_LAB_TOKEN") or "").strip()
+        sec["control_secret"] = raw_tok or None
+    cfg["security"] = sec
     return cfg
+
+
+CONTROL_TOKEN_HEADER = "X-CyberShield-Lab-Token"
+
+
+def get_control_secret(config_path: Optional[Path] = None) -> Optional[str]:
+    """Return optional shared secret for control endpoints (None when unconfigured)."""
+    env_tok = os.environ.get("CYBERSHIELD_LAB_TOKEN")
+    if env_tok is not None:
+        cleaned = env_tok.strip()
+        return cleaned or None
+    cfg = load_lab_config(config_path=config_path)
+    sec = cfg.get("security") or {}
+    val = sec.get("control_secret")
+    if val is None:
+        return None
+    cleaned = str(val).strip()
+    return cleaned or None
+
+
+def verify_control_secret(provided: Optional[str], config_path: Optional[Path] = None) -> bool:
+    """Constant-time validation against optional shared lab control secret."""
+    expected = get_control_secret(config_path=config_path)
+    if not expected:
+        return True
+    if not provided:
+        return False
+    return hmac.compare_digest(str(provided).strip(), expected)

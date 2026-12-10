@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from contextlib import asynccontextmanager
+import hmac
 import json
 import os
 from pathlib import Path
@@ -22,7 +23,7 @@ import time
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
@@ -460,8 +461,7 @@ class TargetRuntime:
         with self._lock:
             self._isolated_flag = False
             self._isolated_since_mono = None
-            if self._engine_state in ("isolated", "under_attack"):
-                self._engine_state = "normal"
+            self._engine_state = "normal"
             self._hits = 0
             self._blocked = 0
             self._last_hit_mono = 0.0
@@ -799,8 +799,40 @@ def sim_hit(req: HitRequest, request: Request) -> JSONResponse:
     return JSONResponse(status_code=200, content=body)
 
 
+def _get_target_control_secret() -> str | None:
+    env_tok = os.environ.get("CYBERSHIELD_LAB_TOKEN")
+    if env_tok is not None:
+        cleaned = env_tok.strip()
+        return cleaned or None
+    cfg_raw = os.environ.get("CYBERSHIELD_LAB_CONFIG", "").strip()
+    candidates = [Path(cfg_raw)] if cfg_raw else [BASE_DIR.parent.parent / "config" / "lab.yaml"]
+    for p in candidates:
+        if p.exists():
+            try:
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    stripped = line.split("#", 1)[0].strip()
+                    if stripped.startswith("control_secret:"):
+                        val = stripped.split(":", 1)[1].strip().strip('"').strip("'")
+                        if val in ("", "null", "~"):
+                            return None
+                        return val
+            except Exception:
+                pass
+    return None
+
+
+def _require_control_token(request: Request) -> None:
+    expected = _get_target_control_secret()
+    if not expected:
+        return
+    supplied = (request.headers.get("x-cybershield-lab-token") or "").strip()
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=403, detail="Invalid or missing X-CyberShield-Lab-Token")
+
+
 @app.post("/control/isolate")
 def control_isolate(request: Request) -> dict[str, Any]:
+    _require_control_token(request)
     rt = get_runtime()
     client_ip = request.client.host if request.client else "engine"
     rt.record_inbound_contact(client_ip, "/control/isolate", "containment_control")
@@ -809,6 +841,7 @@ def control_isolate(request: Request) -> dict[str, Any]:
 
 @app.post("/control/restore")
 def control_restore(request: Request) -> dict[str, Any]:
+    _require_control_token(request)
     rt = get_runtime()
     client_ip = request.client.host if request.client else "engine"
     rt.record_inbound_contact(client_ip, "/control/restore", "containment_control")
