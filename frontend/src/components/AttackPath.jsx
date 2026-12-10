@@ -44,16 +44,24 @@ export default function AttackPath({ attackPath, selectedDevice, onDeviceSelect 
 
       {pathNodes.length > 1 ? (
         <>
+          <div style={{ display: 'flex', gap: '12px', fontSize: '0.66rem', color: 'var(--text-muted)', marginBottom: '10px', flexWrap: 'wrap' }}>
+            <span>Legend: <strong style={{ color: '#ff4d5a' }}>─── Observed</strong> (solid red)</span>
+            <span><strong style={{ color: '#ffb020' }}>- - - Forecast</strong> (amber dashed)</span>
+          </div>
           {/* Path visualization */}
           <div className="attack-path">
             {pathNodes.map((node, i) => {
+              const isObserved = node.path_kind === 'observed';
+              const isForecast = node.path_kind === 'forecast';
               const isSource = i === 0;
               const isTarget = i === pathNodes.length - 1;
-              const nodeClass = isTarget
-                ? 'attack-path__node--target'
-                : isSource
-                  ? 'attack-path__node--source'
-                  : 'attack-path__node--hop';
+              const nodeClass = isForecast
+                ? 'attack-path__node--hop'
+                : isTarget || isObserved
+                  ? 'attack-path__node--target'
+                  : isSource
+                    ? 'attack-path__node--source'
+                    : 'attack-path__node--hop';
 
               const riskPct = ((node.risk_score || 0) * 100).toFixed(1);
               const probPct = ((node.attack_probability || 0) * 100).toFixed(1);
@@ -67,6 +75,7 @@ export default function AttackPath({ attackPath, selectedDevice, onDeviceSelect 
                     cursor: 'pointer',
                     padding: 'var(--space-sm)',
                     borderRadius: 'var(--radius-md)',
+                    borderLeft: isObserved ? '3px solid #ff4d5a' : isForecast ? '3px dashed #ffb020' : undefined,
                     transition: 'background var(--transition-fast)',
                   }}
                   onClick={() => onDeviceSelect?.({
@@ -80,24 +89,41 @@ export default function AttackPath({ attackPath, selectedDevice, onDeviceSelect 
                 >
                   {/* Connector line (not on last node) */}
                   {i < pathNodes.length - 1 && (
-                    <div className="attack-path__connector" />
+                    <div
+                      className="attack-path__connector"
+                      style={isForecast || pathNodes[i + 1]?.path_kind === 'forecast'
+                        ? { background: 'none', borderLeft: '2px dashed #ffb020' }
+                        : isObserved
+                          ? { background: '#ff4d5a', opacity: 0.9 }
+                          : undefined}
+                    />
                   )}
 
                   {/* Node circle */}
                   <div className={`attack-path__node ${nodeClass}`}>
-                    {isSource ? 'S' : isTarget ? 'T' : node.step}
+                    {isSource ? 'S' : isForecast ? 'F' : isTarget ? 'T' : node.step}
                   </div>
 
                   {/* Node details */}
                   <div className="attack-path__details">
                     <div className="attack-path__device-name">
                       {node.device_id}
-                      {isSource && (
+                      {isObserved && (
+                        <span style={{ fontSize: '0.6rem', color: '#ff4d5a', marginLeft: 6 }}>
+                          OBSERVED
+                        </span>
+                      )}
+                      {isForecast && (
+                        <span style={{ fontSize: '0.6rem', color: '#ffb020', marginLeft: 6 }}>
+                          FORECAST
+                        </span>
+                      )}
+                      {!isObserved && !isForecast && isSource && (
                         <span style={{ fontSize: '0.6rem', color: 'var(--accent-purple)', marginLeft: 6 }}>
                           SOURCE
                         </span>
                       )}
-                      {isTarget && (
+                      {!isObserved && !isForecast && isTarget && (
                         <span style={{ fontSize: '0.6rem', color: 'var(--accent-red)', marginLeft: 6 }}>
                           TARGET
                         </span>

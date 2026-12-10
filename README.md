@@ -118,17 +118,22 @@ Evaluated on the benchmark dataset across 15 attack progression windows:
 ## ⚡ Real-Time Network Discovery & WebSocket Streaming
 
 ### 1. Hardware-Aware Layer-2 Scanning
+
 Traditional tools rely on passive OS ARP caches or sequential ICMP pings. Because mobile devices (Android/iOS) and Windows firewalls frequently drop ICMP echo requests, active endpoints often remain invisible.
+
 - **Win32 `SendARP` Execution**: The engine uses `ctypes.windll.iphlpapi.SendARP` in parallel worker pools to query all 254 subnet addresses at Layer 2 in ~4 seconds.
 - **ICMP Firewall Bypass**: Devices connected to Wi-Fi/Ethernet *must* respond to Layer-2 ARP in order to maintain an IP link, guaranteeing discovery of silent smartphones, smart TVs, and IoT hardware.
 
 ### 2. Zero Hardcoding Architecture
+
 - **Dynamic Gateway Discovery**: Detects the true default gateway router IP via OS routing table introspection (`route print 0.0.0.0`), whether on home Wi-Fi (`192.168.31.1`), corporate subnets (`10.x.x.x`), or mobile hotspots (`172.20.10.1`).
 - **Dynamic BIOS Manufacturer Query**: Queries the true hardware motherboard manufacturer (`HARDWARE\DESCRIPTION\System\BIOS\SystemManufacturer`), automatically reflecting Asus, Dell, Lenovo, HP, or Apple hardware.
 - **Network Switch Detection**: Automatically senses subnet transitions when moving between networks, clears stale registries, and broadcasts instant alerts.
 
 ### 3. Full-Duplex WebSocket Protocol (`/ws/network`)
+
 Clients connect via WebSocket to receive real-time JSON payloads:
+
 ```json
 {
   "type": "connect",
@@ -157,6 +162,7 @@ The engine calculates risk dynamically rather than relying on static CVSS scores
 $$\text{Risk Score} = \left( w_{\text{prob}} \cdot P_{\text{attack}} \right) + \left( w_{\text{crit}} \cdot C_{\text{asset}} \right) + \left( w_{\text{vuln}} \cdot V_{\text{vuln}} \right) + \left( w_{\text{expo}} \cdot E_{\text{topo}} \right) + \left( w_{\text{anom}} \cdot A_{\text{anom}} \right)$$
 
 Default Calibration:
+
 - **Predicted Attack Probability ($w_{\text{prob}} = 0.40$)**: Multi-model inference likelihood.
 - **Asset Criticality ($w_{\text{crit}} = 0.35$)**: Host machines (0.95), Gateway Routers (0.90), Servers (0.80), IoT (0.50), Mobile (0.40).
 - **Vulnerability Exposure ($w_{\text{vuln}} = 0.15$)**: Base vulnerability boosted by dangerous open ports (445, 3389, 22, 23).
@@ -186,7 +192,9 @@ Attack Probability: 32.5% (Base value: 15.0%)
 ```
 
 ### MITRE ATT&CK Defensive Playbooks
+
 Automatically prescribes prioritized remediation actions:
+
 - **M1038 (Execution Prevention)**: Disable HTTP/SSH admin interfaces on wireless client stations.
 - **M1030 (Network Segmentation)**: Enforce Access Point Client Isolation to prevent lateral peer-to-peer scanning.
 - **M1041 (Encryption Enforcement)**: Enforce WPA3-Personal with 802.11w Protected Management Frames.
@@ -217,34 +225,61 @@ Interactive Swagger UI documentation is available at `http://localhost:8000/docs
 | :--- | :---: | :--- | :--- |
 | `/health` | `GET` | — | Health check, model initialization status, and active device counts |
 | `/ws/network` | `WS` | — | Full-duplex WebSocket stream for real-time device change events |
-| `/api/network` | `GET` | `source=lan\|campus` | Network topology nodes, edges, and exposure metrics |
+| `/api/network` | `GET` | `source=lan\|campus\|sim` | Network topology nodes, edges, and exposure metrics |
 | `/api/network/lan-devices` | `GET` | — | List of all discovered physical LAN devices and host telemetry |
 | `/api/network/lan-devices/stream-status` | `GET` | — | Status of background scanner (cycle count, latency, subnet) |
-| `/api/risk` | `GET` | `source=lan\|campus` | Ranked multi-factor dynamic risk scores across all devices |
-| `/api/predictions` | `GET` | `model`, `top_k`, `source` | Top-K predicted attack targets using specified model |
-| `/api/explanation` | `GET` | `device_id` | Live Tree SHAP feature attribution waterfall values |
-| `/api/recommendations` | `GET` | `device_id` | Prioritized MITRE ATT&CK mitigation recommendations |
-| `/api/attack-path` | `GET` | `device_id` | Lateral movement propagation trajectory and bottleneck analysis |
+| `/api/risk` | `GET` | `source=lan\|campus\|sim` | Ranked multi-factor dynamic risk scores across all devices |
+| `/api/predictions` | `GET` | `model`, `top_k`, `source` | Top-K predicted attack targets or next-node forecasts |
+| `/api/explanation/{device_id}` | `GET` | `source` (`sim` optional) | Tree SHAP waterfall values (or rule-based breakdown in lab mode) |
+| `/api/recommendations/{device_id}` | `GET` | `source` (`sim` optional) | Prioritized MITRE ATT&CK mitigation recommendations |
+| `/api/attack-path/{device_id}` | `GET` | `source` (`sim` optional) | Lateral movement trajectory (observed vs forecast segments in lab mode) |
 | `/api/timeline` | `GET` | — | Multi-window temporal evolution across attack phases |
 | `/api/evaluation` | `GET` | — | Comparative benchmark metrics (AUC, F1, Hit Rate, MRR) |
 | `/api/analyze` | `POST` | JSON payload | Ad-hoc traffic vector inference across all models |
+
+### Live Simulation Lab Endpoints (`/sim/*`)
+
+| Endpoint | Method | Body / Params | Description |
+| :--- | :---: | :--- | :--- |
+| `/sim/register` | `POST` | `{id, name, role, url, ip}` | Endpoint registration & ~1.5 s heartbeat; returns `{state}` (`normal\|under_attack\|predicted\|isolated`) |
+| `/sim/ingest` | `POST` | `{events:[{src_ip,dst_id,dst_port,flows}]}` | Rate-capped synthetic telemetry ingestion (`max 50` events/batch, ports `1..65535`, flows `1..500`); runs sliding-window detector |
+| `/sim/state` | `GET` | — | Full authoritative lab snapshot (`devices`, `edges`, `incident`, `alerts`, `audit`, `metrics`, `history`, `telemetry`, `seq`) |
+| `/sim/config` | `POST` | `{mode, auto_isolate}` | Switch forecast mode (`markov` \| `top_ranked` \| `weighted_random`) and toggle automatic isolation |
+| `/sim/isolate/{dev_id}` | `POST` | — | Virtually isolate a lab node and push `/control/isolate` to the registered endpoint |
+| `/sim/restore/{dev_id}` | `POST` | — | Lift virtual isolation on one lab device and push `/control/restore` |
+| `/sim/restore-all` | `POST` | — | Restore all lab devices and close the active incident cleanly |
+| `/sim/reset` | `POST` | — | Reset sliding windows, cooldowns, active incident, and states (preserves SQLite audit log) |
+| `/sim/verify/{dev_id}` | `POST` | — | Query endpoint `GET /status` to verify endpoint mode matches engine state |
+| `/sim/export/audit.csv` | `GET` | — | Download persisted SQLite audit trail as CSV |
+| `/sim/export/incidents.json` | `GET` | — | Download persisted incident & latency history as JSON |
 
 ---
 
 ## 🚀 Quick Start & Installation
 
 ### Prerequisites
+
 - **Python 3.10+**
 - **Node.js 18+** and **npm**
 - Windows OS recommended for native Win32 `SendARP` Layer-2 scanning (Linux/macOS fallback included)
 
+### 0. Single-Click Unified Launcher (Recommended on Windows)
+
+Double-click **[Launch CyberShield AI.bat](Launch%20CyberShield%20AI.bat)** (or run `.\venv\Scripts\python.exe launcher.py`) to open the dark-mode **CyberShield AI — Stack Launcher**:
+
+- Automatically launches **FastAPI Backend (`0.0.0.0:8000`)** and **React/Vite Frontend (`0.0.0.0:5173`)** together in one click.
+- Polls readiness and auto-opens `http://localhost:5173` once both services are healthy.
+- Shows live status indicators, copyable LAN Engine URL (`http://<your-ip>:8000`) for connecting Device B & Device C in 3-device lab demos, optional local Demo Endpoint/Generator toggles, tabbed logs, Desktop shortcut creation, and clean full-tree **Stop All** teardown.
+
 ### 1. Clone the Repository
+
 ```bash
 git clone https://github.com/rahulgoreofficial/AI-CYBER-ATTACK-PREDICTION-ENGINE.git
 cd AI-CYBER-ATTACK-PREDICTION-ENGINE
 ```
 
 ### 2. Backend Setup
+
 ```bash
 # Create and activate Python virtual environment
 python -m venv venv
@@ -257,10 +292,12 @@ pip install -r requirements.txt
 # Start the FastAPI backend server
 python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
 ```
+
 The API is now live at [http://localhost:8000](http://localhost:8000).  
 Swagger Documentation: [http://localhost:8000/docs](http://localhost:8000/docs).
 
 ### 3. Frontend Setup
+
 ```bash
 # In a new terminal, navigate to frontend
 cd frontend
@@ -271,11 +308,67 @@ npm install
 # Start the Vite development server
 npm run dev
 ```
+
 Open [http://localhost:5173](http://localhost:5173) in your browser.  
 *(To access from any mobile phone on the same Wi-Fi, open `http://<your-host-ip>:5173`)*.
 
+---
+
+## 🧪 Live Simulation Mode (3-Device LAN Lab)
+
+Switch the dashboard control strip to **`Live Simulation (3-device lab)`** (or open **`Live Incident`** in the left sidebar) to run the three-device interactive demonstration across your own authorized LAN/hotspot:
+
+> **Synthetic-Data & Safety Disclosure:** All telemetry ingested via `POST /sim/ingest` is synthetic JSON (`Source: synthetic lab telemetry`). The main engine performs **zero** raw port scanning, **zero** host firewall modification, and **zero** shell execution on remote hosts. Virtual nodes (`WEB-SERVER-01`, `DB-SERVER-01`, `FILE-SERVER-01`, `ROUTER-01`, `WORKSTATION-07`) are kept isolated from physical LAN discovery (`virtual (synthetic)`), Markov transition forecasts are statistical decision aids (*"Forecast, not a guarantee"*), and offline MITRE ATT&CK references are labeled **`suggested mapping (offline unverified)`**.
+
+### Running on 3 Devices on the Same Wi-Fi / Hotspot
+
+1. **Device A (Central Engine — Main PC)** — Replace `<MAIN_PC_IP>` with Device A's LAN IP:
+   ```powershell
+   # Terminal 1: FastAPI central engine
+   .\venv\Scripts\python.exe -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
+
+   # Terminal 2: React SOC UI accessible on LAN
+   cd frontend
+   npm run dev -- --host
+   ```
+   Open `http://localhost:5173` (or `http://<MAIN_PC_IP>:5173`) and select **`Live Simulation (3-device lab)`**.
+
+2. **Device B (Monitored Endpoint — Second Laptop)**:
+   ```powershell
+   python cybershield_sim/target_app/target.py --engine http://<MAIN_PC_IP>:8000 --port 9001 --id PC-DEMO-01 --name Endpoint-Laptop --role workstation
+   ```
+   Open `http://localhost:9001` on Device B and watch `Endpoints online (1)` + `Endpoint-Laptop` appear in Device A's topology graph.
+
+3. **Device C (Synthetic Telemetry Generator — Third Laptop)**:
+   ```powershell
+   python cybershield_sim/attacker_app/attacker.py --engine http://<MAIN_PC_IP>:8000 --victim http://<DEVICE_B_IP>:9001 --port 9002
+   ```
+   Open `http://localhost:9002` on Device C, verify Engine URL (`http://<MAIN_PC_IP>:8000`) and Target URL (`http://<DEVICE_B_IP>:9001`), and click **Probe Target**.
+
+### Hotspot & Firewall Preparation
+- **Disable AP / Client Isolation** if using a phone/college Wi-Fi router that blocks peer-to-peer HTTP between stations (a personal mobile hotspot with client isolation off works best).
+- Allow inbound TCP ports **`8000`**, **`5173`** (Device A), **`9001`** (Device B), and **`9002`** (Device C) through Windows Defender Firewall on the local private network profile.
+
+### 6-Minute College Presentation Demo Script
+1. **Min 0–1 (Topology & Readiness):** Show **`Live Simulation (3-device lab)`** on Device A; point out `sim socket: live`, `Endpoints online (1)`, and the separation between physical LAN endpoints and `virtual (synthetic)` nodes.
+2. **Min 1–2 (Independent Port-Scan Detection):** Trigger **`recon_scan`** from Device C. Within **< 6 seconds**, `PORT_SCAN_PATTERN` (`≥ 8` distinct destination ports in 10 s) fires across `/ws/network`, raising the global `SIMULATION ALERT` banner on all open dashboards.
+3. **Min 2–3 (Next-Node State Forecast & Factor Breakdown):** Click **`Open incident`** to open **`Live Incident Workbench`**. Show the Markov top-3 forecast distribution (*"Forecast, not a guarantee"*) and the honest **`rule-based`** factor breakdown (`Source: synthetic lab telemetry`).
+4. **Min 3–4 (Virtual Containment & Live Verification):** Click **`Contain alerted node`** -> confirm inside the in-page modal (no browser `alert`/`confirm`). Show Device B automatically entering `isolated` state (`HTTP 503` on new simulated hits), then click **`Verify containment`** to inspect `GET /status` live proof (`MATCH VERIFIED`, `blocked_attempts`).
+5. **Min 4–5 (Restore & SQLite Audit Export):** Click **`Restore all`** -> confirm Device B returns to `normal`, global banner closes, and download **`Export CSV`** / **`Export JSON`** from the persisted `data/sim_audit.db` log.
+
+### Quick Troubleshooting
+
+| Symptom | Likely Cause | Fix |
+| :--- | :--- | :--- |
+| `Endpoints online (0)` despite running `target.py` | Wrong `--engine` IP or Windows Firewall blocking TCP `8000` | Verify `http://<MAIN_PC_IP>:8000/health` from Device B; allow port `8000` inbound |
+| `Probe Target` fails from Device C | Router AP/Client Isolation enabled or port `9001` blocked | Use phone hotspot without client isolation; allow port `9001` on Device B |
+| `sim socket: reconnecting` in header | Backend restarted or transient Wi-Fi drop | UI falls back automatically to 2 s REST polling on `/sim/state` and resyncs via `sim_snapshot` once reconnected |
+| Node shows `offline` on graph | Endpoint heartbeat absent > 10 s | Confirm `target.py` process is still running; heartbeat reconnects automatically |
+
 ### 4. Cloud / Hugging Face Space Deployment
+
 The project includes a standalone deployment configuration under `hf_space/`:
+
 ```bash
 cd hf_space
 pip install -r requirements.txt
@@ -291,18 +384,24 @@ ai-cyber-attack-prediction-engine/
 ├── backend/
 │   └── app/
 │       ├── api/               # API Routers (predictions, risk, network, lan, etc.)
+│       ├── routers/sim.py     # /sim/* live 3-device simulation lab endpoints
 │       ├── models/            # Pydantic v2 validation schemas
 │       ├── recommendations/   # MITRE ATT&CK mitigation rule engine
-│       ├── services/          # Core services (scanner, lan_service, prediction_service)
+│       ├── services/          # Core services (scanner, lan_service, sim_bridge, prediction_service)
 │       └── main.py            # FastAPI entry point, lifespan, & WebSocket manager
+├── config/
+│   └── sim_topology.json      # 5 virtual lab assets, edge proximity weights & roles
+├── cybershield_sim/           # Standalone Device B (target_app) & Device C (attacker_app)
 ├── frontend/
 │   ├── src/
-│   │   ├── components/        # NetworkGraph, RiskTable, PredictionPanel, SHAP, etc.
+│   │   ├── components/        # NetworkGraph, LiveIncidentPage, RiskTable, PredictionPanel, SHAP, etc.
+│   │   ├── hooks/             # useSimSocket.js (monotonic WebSocket + REST fallback sync)
 │   │   ├── pages/             # Dashboard.jsx (Real-time live SOC dashboard)
 │   │   ├── services/          # api.js (Axios HTTP client + WebSocket manager)
 │   │   └── index.css          # Dark glassmorphism design system
 │   ├── package.json
 │   └── vite.config.js
+├── tests/                     # Unit, contract/regression, 3-device integration/fault & Playwright tests
 ├── ml/
 │   ├── dataset/               # Data ingestion, cleaning, time windowing
 │   ├── features/              # Flow, anomaly, graph, and temporal feature extraction
@@ -321,9 +420,9 @@ ai-cyber-attack-prediction-engine/
 
 ## 🔬 Academic & Research Context
 
-This project was developed at the **Vellore Institute of Technology (VIT)** as an engineering design and innovation research project. 
+This project was developed at the **Vishwakarma Institute of Technology (VIT Pune)** as an engineering design and innovation research project.
 
-- **Primary Benchmark Datasets**: 
+- **Primary Benchmark Datasets**:
   - [CICIDS2017](https://www.unb.ca/cic/datasets/ids-2017.html) (Canadian Institute for Cybersecurity)
   - [CSE-CIC-IDS2018](https://www.unb.ca/cic/datasets/ids-2018.html) (AWS Attack Simulation)
 - **Problem Statement**: Traditional Intrusion Detection Systems (IDS) trigger thousands of disconnected alerts daily without contextualizing topological progression. This research models cybersecurity defense as a **dynamic graph prediction challenge**, identifying the most probable subsequent attack hops before lateral exploitation occurs.

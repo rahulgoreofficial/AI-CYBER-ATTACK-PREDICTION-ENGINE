@@ -1,25 +1,62 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 
 /**
  * RiskTable — Full device risk dashboard with sortable columns,
- * risk-level badges, and heatmap intensity backgrounds.
+ * live trend arrows, 3-second change highlights, and risk-level badges.
  */
-export default function RiskTable({ riskData, selectedDevice, onDeviceSelect }) {
+export default function RiskTable({ riskData, selectedDevice, onDeviceSelect, isSimMode = false }) {
   const [sortKey, setSortKey] = useState('dynamic_risk_score');
   const [sortDir, setSortDir] = useState('desc');
+  const [changedIds, setChangedIds] = useState({});
+  const [trends, setTrends] = useState({});
+  const prevScoresRef = useRef({});
 
   const columns = [
     { key: 'risk_rank', label: '#', width: '40px' },
     { key: 'device_id', label: 'Device', width: 'auto' },
-    { key: 'dynamic_risk_score', label: 'Risk Score', width: '90px' },
-    { key: 'attack_probability', label: 'Attack Prob', width: '90px' },
+    { key: 'dynamic_risk_score', label: 'Risk Score', width: '105px' },
+    { key: 'attack_probability', label: isSimMode ? 'Score' : 'Attack Prob', width: '95px' },
     { key: 'anomaly_score', label: 'Anomaly', width: '80px' },
     { key: 'asset_criticality', label: 'Criticality', width: '80px' },
     { key: 'vulnerability_score', label: 'Vuln', width: '70px' },
     { key: 'risk_level', label: 'Level', width: '90px' },
   ];
 
-  const entries = riskData?.entries || [];
+  const entries = useMemo(() => riskData?.entries || [], [riskData]);
+
+  useEffect(() => {
+    if (!entries.length) return undefined;
+    const nextChanged = {};
+    const nextTrends = {};
+    for (const e of entries) {
+      const prev = prevScoresRef.current[e.device_id];
+      const curr = Number(e.dynamic_risk_score ?? 0);
+      if (prev !== undefined && Math.abs(curr - prev) > 0.005) {
+        nextTrends[e.device_id] = curr - prev;
+        nextChanged[e.device_id] = true;
+      }
+      prevScoresRef.current[e.device_id] = curr;
+    }
+    const keys = Object.keys(nextChanged);
+    if (keys.length > 0) {
+      const initTimer = setTimeout(() => {
+        setTrends((prev) => ({ ...prev, ...nextTrends }));
+        setChangedIds((prev) => ({ ...prev, ...nextChanged }));
+      }, 0);
+      const clearTimer = setTimeout(() => {
+        setChangedIds((prev) => {
+          const updated = { ...prev };
+          for (const k of keys) delete updated[k];
+          return updated;
+        });
+      }, 3000);
+      return () => {
+        clearTimeout(initTimer);
+        clearTimeout(clearTimer);
+      };
+    }
+    return undefined;
+  }, [entries]);
 
   const sortedEntries = useMemo(() => {
     if (!entries.length) return [];
@@ -65,9 +102,12 @@ export default function RiskTable({ riskData, selectedDevice, onDeviceSelect }) 
   return (
     <div className="cyber-card" style={{ padding: 'var(--space-lg)' }}>
       <div className="cyber-card__header">
-        <div className="cyber-card__title">
-          <span className="cyber-card__title-icon">⚠</span>
-          Device Risk Analysis
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div className="cyber-card__title">
+            <span className="cyber-card__title-icon">⚠</span>
+            Device Risk Analysis
+          </div>
+          {isSimMode && <span className="sim-source-notice">Source: synthetic lab telemetry</span>}
         </div>
         <span className="cyber-card__badge" style={{
           background: 'var(--accent-purple-soft)',
@@ -102,10 +142,12 @@ export default function RiskTable({ riskData, selectedDevice, onDeviceSelect }) 
           <tbody>
             {sortedEntries.map((entry) => {
               const isSelected = selectedId === entry.device_id;
+              const isRecent = Boolean(changedIds[entry.device_id]);
+              const trend = trends[entry.device_id] || 0;
               return (
                 <tr
                   key={entry.device_id}
-                  className={isSelected ? 'tr--selected' : ''}
+                  className={`${isSelected ? 'tr--selected' : ''} ${isRecent ? 'tr--recently-changed' : ''}`.trim()}
                   onClick={() => onDeviceSelect?.({
                     id: entry.device_id,
                     device_id: entry.device_id,
@@ -133,7 +175,8 @@ export default function RiskTable({ riskData, selectedDevice, onDeviceSelect }) 
                           : 'none',
                       }}
                     >
-                      {(entry.dynamic_risk_score * 100).toFixed(1)}%
+                      {(entry.dynamic_risk_score * 100).toFixed(1)}%{' '}
+                      {trend > 0.005 ? <span style={{ color: '#ff4d5a' }}>▲</span> : trend < -0.005 ? <span style={{ color: '#2ecc71' }}>▼</span> : null}
                     </span>
                   </td>
                   <td>
@@ -165,28 +208,30 @@ export default function RiskTable({ riskData, selectedDevice, onDeviceSelect }) 
   );
 }
 
-/** Mini inline bar for numeric scores */
-function ScoreBar({ value, color = 'var(--accent-red)' }) {
-  const pct = ((value || 0) * 100).toFixed(0);
+function ScoreBar({ value, color }) {
+  const pct = Math.min(Math.max((value || 0) * 100, 0), 100);
+  const barColor = color || getRiskColor(value);
+
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
       <div style={{
-        width: 40,
+        width: 44,
         height: 4,
-        background: 'rgba(113, 113, 122, 0.15)',
-        borderRadius: 'var(--radius-full)',
+        borderRadius: 2,
+        background: 'rgba(124, 58, 237, 0.1)',
         overflow: 'hidden',
+        flexShrink: 0,
       }}>
         <div style={{
           width: `${pct}%`,
           height: '100%',
-          background: color,
-          borderRadius: 'var(--radius-full)',
-          transition: 'width var(--transition-slow)',
+          borderRadius: 2,
+          background: barColor,
+          transition: 'width 300ms ease',
         }} />
       </div>
-      <span className="font-mono" style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>
-        {pct}
+      <span className="font-mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+        {(value || 0).toFixed(2)}
       </span>
     </div>
   );

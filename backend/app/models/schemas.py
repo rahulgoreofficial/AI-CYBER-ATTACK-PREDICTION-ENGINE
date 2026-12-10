@@ -34,6 +34,9 @@ class DeviceNode(BaseModel):
     risk_score: Optional[float] = Field(None, description="Dynamic risk score [0, 1]")
     risk_level: Optional[str] = Field(None, description="Risk level: critical, high, medium, low")
     attack_probability: Optional[float] = Field(None, description="Predicted attack probability [0, 1]")
+    virtual: Optional[bool] = Field(None, description="True if node is a virtual synthetic asset")
+    sim_state: Optional[str] = Field(None, description="Live simulation node state")
+    online: Optional[bool] = Field(None, description="Whether endpoint heartbeat is active")
 
 
 class NetworkEdge(BaseModel):
@@ -42,6 +45,7 @@ class NetworkEdge(BaseModel):
     target: str = Field(..., description="Target device ID")
     connection_type: str = Field("", description="Connection type: trunk, ethernet, wifi, fiber")
     bandwidth: str = Field("", description="Bandwidth, e.g. 1Gbps")
+    weight: Optional[float] = Field(None, description="Graph edge proximity weight [0, 1]")
 
 
 class NetworkResponse(BaseModel):
@@ -211,6 +215,7 @@ class ExplanationResponse(BaseModel):
     device_id: str
     explanations: list[DeviceExplanation]
     global_importance: list[GlobalFeatureImportance]
+    explanation_type: Optional[str] = Field(default=None, description="'shap' or 'rule_based'")
 
 
 # ==============================================================================
@@ -249,6 +254,7 @@ class AttackPathNode(BaseModel):
     attack_probability: float = 0.0
     risk_score: float = 0.0
     step: int = 0
+    path_kind: Optional[str] = None
 
 
 class AttackPathResponse(BaseModel):

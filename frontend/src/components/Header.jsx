@@ -3,11 +3,14 @@ import { fetchHealth } from '../services/api';
 
 /**
  * Header — Live SOC top bar with health status, real-time clock,
- * monitored device count, and network accessibility badge.
+ * monitored device count, and live 3-device simulation status chips.
  */
-export default function Header({ deviceCount }) {
+export default function Header({ deviceCount, simState, simSocketLabel = 'reconnecting', lastSyncedAt = null }) {
   const [health, setHealth] = useState(null);
-  const [currentTime, setCurrentTime] = useState(new Date().toLocaleTimeString());
+  const [clockState, setClockState] = useState(() => ({
+    label: new Date().toLocaleTimeString(),
+    nowSec: Date.now() / 1000,
+  }));
 
   useEffect(() => {
     let mounted = true;
@@ -24,16 +27,25 @@ export default function Header({ deviceCount }) {
     return () => { mounted = false; clearInterval(interval); };
   }, []);
 
-  // Update real-time clock every second
   useEffect(() => {
     const timer = setInterval(() => {
-      setCurrentTime(new Date().toLocaleTimeString());
+      setClockState({ label: new Date().toLocaleTimeString(), nowSec: Date.now() / 1000 });
     }, 1000);
     return () => clearInterval(timer);
   }, []);
 
   const isHealthy = health?.status === 'healthy';
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : 'localhost';
+
+  const simDevices = simState?.devices || [];
+  const endpointsOnline = simDevices.filter((d) => !d.virtual && d.online).length;
+  const genRate = Number(simState?.generator_rate_rps ?? 0).toFixed(1);
+  const engineIp = simState?.engine_lan_ip || (currentHost === 'localhost' || currentHost === '127.0.0.1' ? currentHost : currentHost);
+  const enginePort = simState?.engine_port || 8000;
+  const lastTelemTs = simState?.last_telemetry_ts;
+  const lastTelemLabel = lastTelemTs
+    ? `${Math.max(0, Math.round(clockState.nowSec - Number(lastTelemTs)))} s ago`
+    : 'never';
 
   return (
     <header className="header">
@@ -43,48 +55,60 @@ export default function Header({ deviceCount }) {
         </h1>
 
         <div className="header__stats">
-          {/* Live SOC Monitor Badge */}
-          <div
-            className="header__stat"
-            style={{
-              background: 'rgba(34, 197, 94, 0.12)',
-              border: '1px solid rgba(34, 197, 94, 0.35)',
-              padding: '2px 8px',
-              borderRadius: 'var(--radius-sm)',
-            }}
-          >
-            <span
-              style={{
-                display: 'inline-block',
-                width: '7px',
-                height: '7px',
-                borderRadius: '50%',
-                background: '#22c55e',
-                boxShadow: '0 0 8px #22c55e',
-                marginRight: '6px',
-              }}
-            />
-            <span style={{ color: '#22c55e', fontWeight: 600, fontSize: '0.68rem', letterSpacing: '0.06em' }}>
-              LIVE MONITORING
-            </span>
-          </div>
-
           <div className="header__stat">
             <span>Network Devices:</span>
             <span className="header__stat-value">{deviceCount ?? 21} Active</span>
           </div>
 
+          <span className="sim-chip font-mono">
+            Endpoints online ({endpointsOnline})
+          </span>
+
+          <span className="sim-chip font-mono">
+            Generator: {genRate} records/s
+          </span>
+
+          <span className="sim-chip font-mono">
+            Last telemetry received: {lastTelemLabel}
+          </span>
+
+          <span className="sim-chip font-mono">
+            <span
+              style={{
+                width: '7px',
+                height: '7px',
+                borderRadius: '50%',
+                background: simSocketLabel === 'live' ? '#2ecc71' : '#ffb020',
+                display: 'inline-block',
+              }}
+            />
+            sim socket: {simSocketLabel}
+          </span>
+
           <div className="header__stat">
-            <span>SOC Time:</span>
+            <span>Synced:</span>
             <span className="header__stat-value font-mono" style={{ color: 'var(--accent-pink)' }}>
-              {currentTime}
+              {lastSyncedAt || clockState.label}
             </span>
           </div>
         </div>
+
+        {simState && endpointsOnline === 0 && (
+          <div
+            className="sim-chip font-mono"
+            style={{
+              borderColor: 'rgba(255, 176, 32, 0.5)',
+              color: '#ffd47d',
+              background: 'rgba(255, 176, 32, 0.08)',
+              fontSize: '0.67rem',
+            }}
+          >
+            Waiting for first heartbeat from a Monitored Endpoint. Configure its --engine to http://{engineIp}:{enginePort}
+          </div>
+        )}
       </div>
 
       <div className="header__right">
-        {/* Network & LAN Host Badge */}
         <div
           className="header__stat"
           style={{
@@ -94,24 +118,10 @@ export default function Header({ deviceCount }) {
             padding: '3px 10px',
             fontSize: '0.7rem',
           }}
-          title="This dashboard and API are accessible to any device connected to the same Wi-Fi/Ethernet network"
         >
-          <span style={{ color: 'var(--accent-pink)', marginRight: 4 }}>🌐 LAN:</span>
+          <span style={{ color: 'var(--accent-pink)', marginRight: 4 }}>LAN:</span>
           <span className="font-mono" style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
             {currentHost}:5173
-          </span>
-          <span
-            style={{
-              marginLeft: 6,
-              fontSize: '0.6rem',
-              padding: '1px 5px',
-              borderRadius: '4px',
-              background: 'rgba(34, 197, 94, 0.15)',
-              color: 'var(--risk-low)',
-              border: '1px solid rgba(34, 197, 94, 0.3)',
-            }}
-          >
-            Subnet Live
           </span>
         </div>
 
@@ -119,7 +129,7 @@ export default function Header({ deviceCount }) {
           <span
             className={`header__health-dot ${!isHealthy ? 'header__health-dot--error' : ''}`}
           />
-          <span>{isHealthy ? 'AI Engine Online' : 'AI Engine Offline'}</span>
+          <span>{isHealthy ? 'Engine online' : 'Engine offline'}</span>
         </div>
       </div>
     </header>

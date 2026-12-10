@@ -74,16 +74,21 @@ export default function RecommendationPanel({ recommendations, selectedDevice })
                 }}
               >
                 <div className="recommendation-card__header">
-                  <span className={`risk-badge risk-badge--${rec.priority || 'medium'}`}>
-                    {rec.priority || 'medium'}
+                  <span className={`risk-badge risk-badge--${rec.priority || rec.urgency || 'medium'}`}>
+                    {rec.priority || rec.urgency || 'medium'}
                   </span>
                   <span className="recommendation-card__category">
-                    {catIcon} {(rec.category || 'general').replace(/_/g, ' ')}
+                    {catIcon} {(rec.category || rec.mitre_tactic || 'general').replace(/_/g, ' ')}
                   </span>
+                  {rec.mitre_id && (
+                    <span className="sim-badge sim-badge--virtual" style={{ marginLeft: 'auto', fontSize: '0.58rem' }}>
+                      {rec.mitre_id}
+                    </span>
+                  )}
                 </div>
-                <div className="recommendation-card__action">{rec.action}</div>
-                {rec.reason && (
-                  <div className="recommendation-card__reason">{rec.reason}</div>
+                <div className="recommendation-card__action">{rec.action || rec.title}</div>
+                {(rec.reason || rec.description) && (
+                  <div className="recommendation-card__reason">{rec.reason || rec.description}</div>
                 )}
               </div>
             );

@@ -1,0 +1,1908 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CyberShield AI — Attack Simulator (Simulation)</title>
+  <link rel="icon" href="data:," />
+  <style>
+    :root {
+      --bg: #0b0b14;
+      --bg-panel: rgba(20, 20, 36, 0.72);
+      --border: #2a2a44;
+      --purple: #9b5cff;
+      --red: #ff4d5a;
+      --green: #2ecc71;
+      --amber: #ffb020;
+      --blue: #6c8cff;
+      --text: #eef0f8;
+      --text-dim: #c2c4dc;
+      --muted: #9898b8;
+      --font-ui: system-ui, "Segoe UI", Roboto, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+      --radius: 12px;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      background-color: var(--bg);
+      color: var(--text);
+      font-family: var(--font-ui);
+      line-height: 1.38;
+      min-height: 100%;
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      background-image:
+        radial-gradient(circle at 14% 16%, rgba(255, 77, 90, 0.08), transparent 42%),
+        radial-gradient(circle at 86% 24%, rgba(155, 92, 255, 0.08), transparent 45%),
+        linear-gradient(rgba(155, 92, 255, 0.03) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(155, 92, 255, 0.03) 1px, transparent 1px);
+      background-size: 100% 100%, 100% 100%, 34px 34px, 34px 34px;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .mono { font-family: var(--font-mono); }
+
+    .label-caps {
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .glass {
+      background: var(--bg-panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 8px 24px rgba(0, 0, 0, 0.35);
+      transition: border-color 220ms ease, box-shadow 220ms ease;
+    }
+
+    /* Single-screen grid on 1366x768 & 1920x1080 */
+    .app-shell {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-rows: auto minmax(0, 1fr) auto minmax(122px, 0.34fr) auto;
+      gap: 6px;
+      padding: 6px 14px;
+      min-height: 100vh;
+      max-width: 1920px;
+      margin: 0 auto;
+    }
+
+    @media (min-width: 1120px) and (min-height: 700px) {
+      .app-shell {
+        height: 100vh;
+        overflow: hidden;
+      }
+    }
+
+    /* Header */
+    .header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 10px;
+      padding: 8px 14px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand-icon {
+      width: 32px;
+      height: 32px;
+      display: grid;
+      place-items: center;
+      border-radius: 9px;
+      background: rgba(155, 92, 255, 0.16);
+      border: 1px solid rgba(155, 92, 255, 0.45);
+      color: var(--purple);
+    }
+
+    .brand-title { font-size: 1rem; font-weight: 700; }
+
+    .app-tag {
+      font-size: 0.68rem;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(155, 92, 255, 0.16);
+      border: 1px solid rgba(155, 92, 255, 0.38);
+      color: #dac2ff;
+    }
+
+    .sim-pulse-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 10px;
+      border-radius: 999px;
+      background: rgba(255, 77, 90, 0.18);
+      border: 1px solid rgba(255, 77, 90, 0.65);
+      color: #ffd0d5;
+      font-size: 0.7rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      animation: sim-glow 1.8s ease-in-out infinite;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+    .dot.red { background: var(--red); box-shadow: 0 0 8px rgba(255, 77, 90, 0.7); }
+    .dot.green { background: var(--green); box-shadow: 0 0 8px rgba(46, 204, 113, 0.7); }
+    .dot.amber { background: var(--amber); box-shadow: 0 0 8px rgba(255, 176, 32, 0.7); }
+
+    .header-right {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.76);
+      font-size: 0.76rem;
+      color: var(--text-dim);
+    }
+
+    /* Middle 3-column workspace */
+    .mid-grid {
+      display: grid;
+      grid-template-columns: 345px minmax(0, 1fr) 275px;
+      gap: 10px;
+      min-height: 0;
+    }
+
+    .panel {
+      padding: 7px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-height: 0;
+      overflow-y: auto;
+    }
+
+    .panel-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* Mission Control Form */
+    .field-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 5px;
+    }
+
+    .input-row {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .text-input {
+      width: 100%;
+      padding: 4px 7px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.85);
+      color: var(--text);
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      outline: none;
+      transition: border-color 180ms ease;
+    }
+    .text-input:focus { border-color: var(--purple); }
+
+    .probe-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .probe-result {
+      flex: 1;
+      min-width: 0;
+      padding: 4px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.75);
+      font-size: 0.71rem;
+      color: var(--text-dim);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .probe-result.ok {
+      border-color: rgba(46, 204, 113, 0.55);
+      background: rgba(46, 204, 113, 0.1);
+      color: #c9ffe0;
+    }
+    .probe-result.err {
+      border-color: rgba(255, 77, 90, 0.55);
+      background: rgba(255, 77, 90, 0.12);
+      color: #ffd3d7;
+    }
+
+    .doctor-bar {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.78);
+      font-size: 0.7rem;
+    }
+    .doctor-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .doctor-hint {
+      color: #ffd0d5;
+      font-size: 0.67rem;
+      line-height: 1.25;
+      display: none;
+    }
+    .doctor-hint.visible { display: block; }
+
+    /* Scenario Cards */
+    .scenario-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .sc-card {
+      text-align: left;
+      width: 100%;
+      padding: 4px 7px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.74);
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      transition: border-color 180ms ease, background 180ms ease, transform 120ms ease;
+    }
+    .sc-card:hover {
+      border-color: rgba(155, 92, 255, 0.65);
+      background: rgba(28, 28, 52, 0.86);
+    }
+    .sc-card.selected {
+      border-color: var(--purple);
+      background: rgba(155, 92, 255, 0.16);
+      box-shadow: inset 0 0 12px rgba(155, 92, 255, 0.14);
+    }
+
+    .sc-icon {
+      width: 26px;
+      height: 26px;
+      border-radius: 7px;
+      display: grid;
+      place-items: center;
+      background: rgba(155, 92, 255, 0.15);
+      color: var(--purple);
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .sc-body { flex: 1; min-width: 0; }
+
+    .sc-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .sc-name { font-size: 0.8rem; font-weight: 700; }
+
+    .sc-dur {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      padding: 1px 6px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--text-dim);
+    }
+
+    .sc-desc {
+      font-size: 0.66rem;
+      color: var(--muted);
+      margin-top: 1px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Speed & Launch Controls */
+    .controls-foot {
+      margin-top: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .speed-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .seg-group {
+      display: inline-flex;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(11, 11, 20, 0.85);
+      padding: 2px;
+      gap: 2px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 0.72rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: background 180ms ease, color 180ms ease;
+    }
+    .seg-btn.active {
+      background: rgba(155, 92, 255, 0.25);
+      color: var(--text);
+    }
+
+    .action-btns {
+      display: grid;
+      grid-template-columns: 1fr auto;
+      gap: 7px;
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 7px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: rgba(24, 24, 44, 0.92);
+      color: var(--text);
+      font-family: var(--font-ui);
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background 180ms ease, border-color 180ms ease, opacity 180ms ease;
+    }
+    .btn:hover:not(:disabled) { border-color: var(--purple); background: rgba(36, 36, 66, 0.96); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-launch {
+      background: linear-gradient(135deg, #c92a42, #7c3aed);
+      border-color: rgba(255, 77, 90, 0.55);
+      color: #ffffff;
+    }
+    .btn-launch:hover:not(:disabled) {
+      border-color: #ff6e79;
+      background: linear-gradient(135deg, #df324c, #8b47ff);
+    }
+
+    .btn-abort {
+      border-color: rgba(255, 77, 90, 0.5);
+      background: rgba(255, 77, 90, 0.14);
+      color: #ffd3d7;
+    }
+
+    /* Operation Theatre */
+    .theatre-panel {
+      position: relative;
+      padding: 11px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-height: 0;
+    }
+
+    .defender-alert {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 11px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 176, 32, 0.65);
+      background: rgba(255, 176, 32, 0.14);
+      color: #ffe3ad;
+      font-size: 0.78rem;
+      font-weight: 700;
+      flex-shrink: 0;
+    }
+    .defender-alert.visible { display: flex; }
+
+    .canvas-stage {
+      position: relative;
+      flex: 1;
+      min-height: 180px;
+      border-radius: 10px;
+      border: 1px solid rgba(42, 42, 68, 0.85);
+      background: radial-gradient(circle at 50% 50%, rgba(155, 92, 255, 0.06), rgba(11, 11, 20, 0.86));
+      overflow: hidden;
+    }
+    .canvas-stage canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Kill-Chain Tracker */
+    .stepper {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 2px;
+    }
+
+    .step-item {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid rgba(42, 42, 68, 0.8);
+      background: rgba(11, 11, 20, 0.68);
+      transition: border-color 220ms ease, background 220ms ease;
+    }
+    .step-item.running {
+      border-color: rgba(155, 92, 255, 0.75);
+      background: rgba(155, 92, 255, 0.12);
+    }
+    .step-item.done {
+      border-color: rgba(46, 204, 113, 0.45);
+      background: rgba(46, 204, 113, 0.07);
+    }
+
+    .step-badge {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      display: grid;
+      place-items: center;
+      font-size: 0.72rem;
+      font-weight: 800;
+      border: 2px solid var(--border);
+      color: var(--muted);
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+    .step-item.running .step-badge {
+      border-color: var(--purple);
+      border-top-color: transparent;
+      color: var(--purple);
+      animation: spin 0.9s linear infinite;
+    }
+    .step-item.done .step-badge {
+      border-color: var(--green);
+      background: rgba(46, 204, 113, 0.2);
+      color: var(--green);
+    }
+
+    .step-main { flex: 1; min-width: 0; }
+    .step-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.78rem;
+      font-weight: 700;
+    }
+    .step-bar-bg {
+      height: 6px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.08);
+      overflow: hidden;
+      margin-top: 6px;
+    }
+    .step-bar-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, var(--purple), var(--red));
+    }
+    .step-item.done .step-bar-fill {
+      background: var(--green);
+    }
+
+    /* Stats Strip */
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .stat-card {
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .stat-val {
+      font-size: 1rem;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    /* Bottom Terminal + Telemetry */
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: 1.55fr 1fr;
+      gap: 10px;
+      min-height: 0;
+    }
+
+    .terminal-box {
+      padding: 9px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-height: 0;
+    }
+
+    .terminal-output {
+      flex: 1;
+      min-height: 110px;
+      overflow-y: auto;
+      padding: 8px 10px;
+      border-radius: 8px;
+      background: rgba(8, 8, 15, 0.92);
+      border: 1px solid rgba(42, 42, 68, 0.9);
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      line-height: 1.45;
+    }
+
+    .term-line {
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin-bottom: 2px;
+    }
+    .term-line.info { color: #b9c0e6; }
+    .term-line.warn { color: #ffd479; }
+    .term-line.bad { color: #ff7b86; }
+    .term-line.ok { color: #67e89b; }
+
+    .telem-table-wrap {
+      flex: 1;
+      min-height: 110px;
+      overflow-y: auto;
+      border-radius: 8px;
+      background: rgba(8, 8, 15, 0.85);
+      border: 1px solid rgba(42, 42, 68, 0.9);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-family: var(--font-mono);
+      font-size: 0.73rem;
+    }
+    th, td {
+      padding: 5px 8px;
+      text-align: left;
+      border-bottom: 1px solid rgba(42, 42, 68, 0.55);
+    }
+    th {
+      color: var(--muted);
+      font-size: 0.67rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      background: rgba(20, 20, 36, 0.9);
+      position: sticky;
+      top: 0;
+    }
+
+    .http-pill {
+      display: inline-block;
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-weight: 700;
+      font-size: 0.68rem;
+    }
+    .http-pill.ok { background: rgba(46, 204, 113, 0.2); color: #7af0aa; }
+    .http-pill.bad { background: rgba(255, 77, 90, 0.22); color: #ff8e97; }
+    .http-pill.warn { background: rgba(255, 176, 32, 0.2); color: #ffd27d; }
+
+    /* Persistent Bottom Ribbon */
+    .sim-ribbon {
+      padding: 5px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 77, 90, 0.45);
+      background: rgba(26, 12, 20, 0.85);
+      font-size: 0.75rem;
+      color: #ffd5da;
+      font-weight: 700;
+    }
+
+    /* Summary Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 900;
+      background: rgba(7, 7, 14, 0.78);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .modal-backdrop.open { display: flex; }
+
+    .modal-card {
+      width: min(520px, 100%);
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .summary-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .sum-item {
+      padding: 10px 12px;
+      border-radius: 9px;
+      background: rgba(11, 11, 20, 0.78);
+      border: 1px solid var(--border);
+    }
+
+    @keyframes sim-glow {
+      0%, 100% { box-shadow: 0 0 8px rgba(255, 77, 90, 0.25); }
+      50% { box-shadow: 0 0 18px rgba(255, 77, 90, 0.55); }
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.001ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.001ms !important;
+      }
+    }
+
+    @media (max-width: 1119px) {
+      .app-shell {
+        height: auto;
+        overflow: visible;
+        grid-template-rows: auto;
+      }
+      .mid-grid {
+        grid-template-columns: 1fr;
+      }
+      .bottom-grid {
+        grid-template-columns: 1fr;
+      }
+      .stats-strip {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .canvas-stage { min-height: 240px; }
+    }
+
+    @media (max-width: 640px) {
+      .stats-strip { grid-template-columns: 1fr; }
+      .summary-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 1. Header -->
+    <header class="glass header">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M12 8v4m0 4h.01"/>
+          </svg>
+        </div>
+        <span class="brand-title">CyberShield AI</span>
+        <span class="app-tag">Attack Simulator</span>
+        <span class="sim-pulse-badge"><span class="dot red"></span>SIMULATION ONLY</span>
+      </div>
+
+      <div class="header-right">
+        <span class="chip mono" id="srcIpChip">Source: —</span>
+        <span class="chip mono" id="clockChip">00:00:00</span>
+        <span class="chip mono"><span class="dot" id="sseDot"></span><span id="sseLabel">connecting</span></span>
+        <button type="button" class="btn" id="soundToggleBtn" style="padding:4px 10px;font-size:0.74rem;">Sound: OFF</button>
+      </div>
+    </header>
+
+    <!-- 2, 3, 4. Middle 3-Column Layout -->
+    <section class="mid-grid">
+      <!-- Left: Mission Control -->
+      <aside class="glass panel" aria-label="Mission Control">
+        <div class="panel-head">
+          <span class="label-caps">Mission Control</span>
+          <span class="mono label-caps" id="runBadge">IDLE</span>
+        </div>
+
+        <div class="field-grid">
+          <label class="input-row">
+            <span class="label-caps">Engine URL</span>
+            <input id="engineUrlInput" class="text-input" type="text" placeholder="http://127.0.0.1:8000" />
+          </label>
+          <label class="input-row">
+            <span class="label-caps">Target Victim URL</span>
+            <input id="victimUrlInput" class="text-input" type="text" placeholder="http://127.0.0.1:9001" />
+          </label>
+        </div>
+
+        <div class="probe-row">
+          <button type="button" class="btn" id="probeBtn" style="flex-shrink:0;">Check target</button>
+          <div class="probe-result mono" id="probeResult">Not probed</div>
+        </div>
+
+        <div class="doctor-bar" id="doctorBar" aria-label="Engine Connection Doctor">
+          <div class="doctor-top">
+            <span class="mono" style="display:flex;align-items:center;gap:5px;min-width:0;flex:1;">
+              <span class="dot" id="engDocDot"></span>
+              <span id="engDocStatus" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">Engine: checking…</span>
+            </span>
+            <span style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+              <span class="mono" style="color:var(--muted);font-size:0.65rem;white-space:nowrap;" id="engDocRtt">— ms</span>
+              <span class="mono" style="color:var(--muted);font-size:0.65rem;white-space:nowrap;" id="engDocLastOk">OK: never</span>
+              <button type="button" class="btn" id="testEngineBtn" style="padding:2px 7px;font-size:0.67rem;white-space:nowrap;">Test connection</button>
+            </span>
+          </div>
+          <div class="doctor-hint" id="engDocHint"></div>
+        </div>
+
+        <div class="label-caps" style="margin-top:2px;">Scenario Selector</div>
+        <div class="scenario-list" id="scenarioCards">
+          <button type="button" class="sc-card selected" data-scenario="recon_scan">
+            <span class="sc-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="9"/><path d="M12 12l5-5"/>
+              </svg>
+            </span>
+            <span class="sc-body">
+              <span class="sc-top">
+                <span class="sc-name">Reconnaissance Scan</span>
+                <span class="sc-dur">~15 s</span>
+              </span>
+              <span class="sc-desc">30-port ordered sweep; triggers PORT_SCAN_PATTERN</span>
+            </span>
+          </button>
+
+          <button type="button" class="sc-card" data-scenario="burst">
+            <span class="sc-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/>
+              </svg>
+            </span>
+            <span class="sc-body">
+              <span class="sc-top">
+                <span class="sc-name">Request Burst</span>
+                <span class="sc-dur">~12 s</span>
+              </span>
+              <span class="sc-desc">12 high-flow HTTP waves (:80); triggers HIGH_RATE_BURST</span>
+            </span>
+          </button>
+
+          <button type="button" class="sc-card" data-scenario="killchain">
+            <span class="sc-icon" aria-hidden="true">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M4 17l6-6 4 4 6-8"/><path d="M14 7h6v6"/>
+              </svg>
+            </span>
+            <span class="sc-body">
+              <span class="sc-top">
+                <span class="sc-name">Full Kill-Chain (cinematic)</span>
+                <span class="sc-dur">~30 s</span>
+              </span>
+              <span class="sc-desc">5 staged phases: Recon → Enum → Exploit → Persist → Exfil</span>
+            </span>
+          </button>
+        </div>
+
+        <div class="controls-foot">
+          <div class="speed-row">
+            <span class="label-caps">Cadence (<= 2 req/s)</span>
+            <div class="seg-group" role="group" aria-label="Simulation speed">
+              <button type="button" class="seg-btn active" data-speed="normal">Normal</button>
+              <button type="button" class="seg-btn" data-speed="slow">Slow 0.5×</button>
+            </div>
+          </div>
+
+          <div class="action-btns">
+            <button type="button" class="btn btn-launch" id="launchBtn">Launch simulated attack</button>
+            <button type="button" class="btn btn-abort" id="abortBtn" disabled>Abort</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Centre: Operation Theatre -->
+      <section class="glass theatre-panel" aria-label="Operation Theatre">
+        <div class="panel-head">
+          <span class="label-caps">Operation Theatre — Live Telemetry Map</span>
+          <span class="mono label-caps" id="theatreStatus">STANDBY</span>
+        </div>
+
+        <div id="defenderBanner" class="defender-alert" role="status">
+          <span id="defenderBannerText">⚠ Defender has detected this activity</span>
+          <span class="mono" style="font-size:0.7rem;" id="defenderBannerSub">IDS ALERT</span>
+        </div>
+
+        <div class="canvas-stage">
+          <canvas id="theatreCanvas"></canvas>
+        </div>
+      </section>
+
+      <!-- Right: Kill-Chain Tracker -->
+      <aside class="glass panel" aria-label="Kill-chain tracker">
+        <div class="panel-head">
+          <span class="label-caps">Kill-Chain Tracker</span>
+          <span class="mono label-caps" id="phaseSummaryText">0 / 0</span>
+        </div>
+        <div class="stepper" id="killchainStepper"></div>
+      </aside>
+    </section>
+
+    <!-- 6. Stats Strip -->
+    <section class="stats-strip" aria-label="Simulation Statistics">
+      <div class="glass stat-card">
+        <span class="label-caps" style="font-size:0.61rem;line-height:1.15;">Records sent to engine (HTTP 2xx)</span>
+        <span class="stat-val mono" id="statEvents">0</span>
+      </div>
+      <div class="glass stat-card">
+        <span class="label-caps" style="font-size:0.61rem;line-height:1.15;">Records failed</span>
+        <span class="stat-val mono" id="statFailed">0</span>
+      </div>
+      <div class="glass stat-card">
+        <span class="label-caps" style="font-size:0.61rem;line-height:1.15;">Ports "Probed"</span>
+        <span class="stat-val mono" id="statPorts">0</span>
+      </div>
+      <div class="glass stat-card" title="Hits accepted by endpoint / Hits refused (isolated)">
+        <span class="label-caps" style="font-size:0.61rem;line-height:1.15;">Hits accepted / refused (isolated)</span>
+        <span class="stat-val mono" id="statHits">0 / 0</span>
+      </div>
+      <div class="glass stat-card">
+        <span class="label-caps">Elapsed Time</span>
+        <span class="stat-val mono" id="statElapsed">0.0s</span>
+      </div>
+      <div class="glass stat-card">
+        <span class="label-caps">Current Rate</span>
+        <span class="stat-val mono" id="statRate">0.00 /s</span>
+      </div>
+    </section>
+
+    <!-- 5. Bottom: Hacker Terminal + Telemetry Table -->
+    <section class="bottom-grid">
+      <div class="glass terminal-box">
+        <div class="panel-head">
+          <span class="label-caps">Simulated Attack Console (Fictional Typewriter Log)</span>
+          <span class="mono label-caps" id="logCountText">0 lines</span>
+        </div>
+        <div class="terminal-output" id="terminalOut" role="log" aria-live="polite"></div>
+      </div>
+
+      <div class="glass terminal-box">
+        <div class="panel-head">
+          <span class="label-caps">Telemetry Sent (Last 8 Events)</span>
+          <span class="mono label-caps">/sim/ingest</span>
+        </div>
+        <div class="telem-table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Port</th>
+                <th>Flows</th>
+                <th>HTTP</th>
+              </tr>
+            </thead>
+            <tbody id="telemBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- Persistent Bottom Simulation Ribbon -->
+    <footer class="sim-ribbon">
+      <span>SYNTHETIC DATA - SIMULATION ONLY • SIMULATION — no real attack is taking place (max 2 requests/second, authorized demo hosts only)</span>
+      <span class="mono" style="font-size:0.7rem;color:#ffb4bc;" id="ribbonScenarioTag">NO ACTIVE RUN</span>
+    </footer>
+  </div>
+
+  <!-- Scenario Summary Modal -->
+  <div id="summaryModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="sumTitle">
+    <div class="glass modal-card">
+      <div class="panel-head">
+        <div>
+          <div class="label-caps">Simulation Summary</div>
+          <h2 id="sumTitle" style="font-size:1.15rem;margin-top:2px;">Scenario Completed</h2>
+        </div>
+        <button type="button" class="btn" id="closeModalBtn">Close</button>
+      </div>
+
+      <div class="summary-grid" id="summaryGrid"></div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;">
+        <button type="button" class="btn" id="exportLogBtn">Export log (.txt)</button>
+        <button type="button" class="btn btn-launch" id="runAgainBtn">Run again</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      "use strict";
+
+      const SCENARIO_DEFAULTS = {
+        recon_scan: ["Reconnaissance"],
+        burst: ["High-Rate Burst"],
+        killchain: ["Recon", "Enumeration", "Exploitation", "Persistence", "Exfiltration"],
+      };
+
+      const el = (id) => document.getElementById(id);
+      const dom = {
+        srcIpChip: el("srcIpChip"),
+        clockChip: el("clockChip"),
+        sseDot: el("sseDot"),
+        sseLabel: el("sseLabel"),
+        soundToggleBtn: el("soundToggleBtn"),
+        runBadge: el("runBadge"),
+        engineUrlInput: el("engineUrlInput"),
+        victimUrlInput: el("victimUrlInput"),
+        probeBtn: el("probeBtn"),
+        probeResult: el("probeResult"),
+        scenarioCards: el("scenarioCards"),
+        launchBtn: el("launchBtn"),
+        abortBtn: el("abortBtn"),
+        theatreStatus: el("theatreStatus"),
+        defenderBanner: el("defenderBanner"),
+        defenderBannerText: el("defenderBannerText"),
+        defenderBannerSub: el("defenderBannerSub"),
+        theatreCanvas: el("theatreCanvas"),
+        phaseSummaryText: el("phaseSummaryText"),
+        killchainStepper: el("killchainStepper"),
+        statEvents: el("statEvents"),
+        statFailed: el("statFailed"),
+        statPorts: el("statPorts"),
+        statHits: el("statHits"),
+        statElapsed: el("statElapsed"),
+        statRate: el("statRate"),
+        engDocDot: el("engDocDot"),
+        engDocStatus: el("engDocStatus"),
+        engDocRtt: el("engDocRtt"),
+        engDocLastOk: el("engDocLastOk"),
+        engDocHint: el("engDocHint"),
+        testEngineBtn: el("testEngineBtn"),
+        logCountText: el("logCountText"),
+        terminalOut: el("terminalOut"),
+        telemBody: el("telemBody"),
+        ribbonScenarioTag: el("ribbonScenarioTag"),
+        summaryModal: el("summaryModal"),
+        summaryGrid: el("summaryGrid"),
+        closeModalBtn: el("closeModalBtn"),
+        exportLogBtn: el("exportLogBtn"),
+        runAgainBtn: el("runAgainBtn"),
+      };
+
+      const uiState = {
+        selectedScenario: "recon_scan",
+        selectedSpeed: "normal",
+        soundOn: false,
+        audioCtx: null,
+        latest: null,
+        wasRunning: false,
+        prevDetected: false,
+        prevIsolated: false,
+        lastFinishedAt: null,
+        sse: null,
+        sseRetryMs: 1000,
+        sseTimer: null,
+        pollTimer: null,
+        renderedLogCount: 0,
+        typeQueue: [],
+        typingActive: false,
+        phaseVisualPct: {},
+        particles: [],
+        sparks: [],
+        lastPacketSpawn: 0,
+        reducedMotion: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+      };
+
+      function safeGetLS(key) {
+        try { return localStorage.getItem(key); } catch (_err) { return null; }
+      }
+      function safeSetLS(key, val) {
+        try { localStorage.setItem(key, val); } catch (_err) {}
+      }
+
+      async function fetchWithTimeout(url, opts = {}) {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 3000);
+        try {
+          const resp = await fetch(url, { ...opts, signal: ctrl.signal });
+          const text = await resp.text();
+          let data = {};
+          try { data = text ? JSON.parse(text) : {}; } catch (_e) { data = { detail: text }; }
+          if (!resp.ok) {
+            const msg = (data && data.detail) ? data.detail : `HTTP ${resp.status}`;
+            const err = new Error(msg);
+            err.status = resp.status;
+            throw err;
+          }
+          return data;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      function playTone(kind) {
+        if (!uiState.soundOn) return;
+        try {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          if (!AudioCtx) return;
+          if (!uiState.audioCtx) uiState.audioCtx = new AudioCtx();
+          if (uiState.audioCtx.state === "suspended") {
+            uiState.audioCtx.resume().catch(() => {});
+          }
+          const ctx = uiState.audioCtx;
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          const now = ctx.currentTime;
+          if (kind === "start") {
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(520, now);
+            osc.frequency.exponentialRampToValueAtTime(780, now + 0.12);
+          } else if (kind === "alert") {
+            osc.type = "triangle";
+            osc.frequency.setValueAtTime(740, now);
+            osc.frequency.exponentialRampToValueAtTime(580, now + 0.14);
+          } else {
+            osc.type = "sawtooth";
+            osc.frequency.setValueAtTime(240, now);
+            osc.frequency.exponentialRampToValueAtTime(140, now + 0.16);
+          }
+          gain.gain.setValueAtTime(0.045, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.19);
+        } catch (_err) {}
+      }
+
+      function setSound(on) {
+        uiState.soundOn = Boolean(on);
+        dom.soundToggleBtn.textContent = `Sound: ${uiState.soundOn ? "ON" : "OFF"}`;
+        safeSetLS("cybershield_atk_sound", uiState.soundOn ? "1" : "0");
+      }
+
+      // Terminal typewriter queue (never lags, safe textContent only)
+      function formatLine(entry) {
+        const d = new Date((entry.ts || Date.now() / 1000) * 1000);
+        const tsStr = d.toLocaleTimeString([], { hour12: false });
+        return `[${tsStr}] ${entry.msg || ""}`;
+      }
+
+      function trimTerminal() {
+        while (dom.terminalOut.children.length > 300) {
+          dom.terminalOut.removeChild(dom.terminalOut.firstChild);
+        }
+        dom.logCountText.textContent = `${dom.terminalOut.children.length} lines`;
+        dom.terminalOut.scrollTop = dom.terminalOut.scrollHeight;
+      }
+
+      function pumpTypeQueue() {
+        if (uiState.typingActive) return;
+        const next = uiState.typeQueue.shift();
+        if (!next) return;
+
+        uiState.typingActive = true;
+        const lineEl = document.createElement("div");
+        lineEl.className = `term-line ${next.level || "info"}`;
+        dom.terminalOut.appendChild(lineEl);
+
+        const fullText = formatLine(next);
+        // Fast-render if reduced-motion or queue has backlog
+        if (uiState.reducedMotion || uiState.typeQueue.length > 4) {
+          lineEl.textContent = fullText;
+          trimTerminal();
+          uiState.typingActive = false;
+          requestAnimationFrame(pumpTypeQueue);
+          return;
+        }
+
+        let pos = 0;
+        const stepMs = 14;
+        const timer = setInterval(() => {
+          pos += Math.min(2, fullText.length - pos);
+          lineEl.textContent = fullText.slice(0, pos);
+          dom.terminalOut.scrollTop = dom.terminalOut.scrollHeight;
+          if (pos >= fullText.length) {
+            clearInterval(timer);
+            trimTerminal();
+            uiState.typingActive = false;
+            pumpTypeQueue();
+          }
+        }, stepMs);
+      }
+
+      function syncTerminal(logs) {
+        if (!Array.isArray(logs)) return;
+        if (logs.length < uiState.renderedLogCount) {
+          // New run reset logs
+          dom.terminalOut.textContent = "";
+          uiState.typeQueue = [];
+          uiState.renderedLogCount = 0;
+        }
+        for (let i = uiState.renderedLogCount; i < logs.length; i++) {
+          const entry = logs[i];
+          // On initial page load with historical log lines, render older lines instantly
+          if (uiState.renderedLogCount === 0 && logs.length > 3 && i < logs.length - 1) {
+            const lineEl = document.createElement("div");
+            lineEl.className = `term-line ${entry.level || "info"}`;
+            lineEl.textContent = formatLine(entry);
+            dom.terminalOut.appendChild(lineEl);
+            trimTerminal();
+          } else {
+            uiState.typeQueue.push(entry);
+          }
+        }
+        uiState.renderedLogCount = logs.length;
+        pumpTypeQueue();
+      }
+
+      function renderTelemetryTable(rows) {
+        dom.telemBody.textContent = "";
+        if (!Array.isArray(rows) || rows.length === 0) {
+          const tr = document.createElement("tr");
+          const td = document.createElement("td");
+          td.colSpan = 4;
+          td.style.color = "var(--muted)";
+          td.textContent = "Waiting for /sim/ingest events…";
+          tr.appendChild(td);
+          dom.telemBody.appendChild(tr);
+          return;
+        }
+        const recent = rows.slice(-8).reverse();
+        for (const r of recent) {
+          const tr = document.createElement("tr");
+          const d = new Date((r.ts || Date.now() / 1000) * 1000);
+
+          const tdTime = document.createElement("td");
+          tdTime.textContent = d.toLocaleTimeString([], { hour12: false });
+
+          const tdPort = document.createElement("td");
+          tdPort.textContent = `:${r.port}`;
+
+          const tdFlows = document.createElement("td");
+          tdFlows.textContent = String(r.flows);
+
+          const tdHttp = document.createElement("td");
+          const pill = document.createElement("span");
+          const st = r.status;
+          const hitSt = r.hit_status;
+          const isNumOk = st === 200;
+          const isNetErr = st === "timeout" || st === "refused" || st === "conn_err" || st === "dropped";
+          pill.className = "http-pill " + (hitSt === 503 || isNetErr ? "bad" : (isNumOk ? "ok" : "warn"));
+          pill.textContent = hitSt === 503 ? `${st}/503` : String(st);
+          if (r.reason) {
+            pill.title = String(r.reason);
+          }
+          tdHttp.appendChild(pill);
+
+          tr.appendChild(tdTime);
+          tr.appendChild(tdPort);
+          tr.appendChild(tdFlows);
+          tr.appendChild(tdHttp);
+          dom.telemBody.appendChild(tr);
+        }
+      }
+
+      function buildStepperPhases(phases) {
+        const list = (Array.isArray(phases) && phases.length > 0)
+          ? phases
+          : (SCENARIO_DEFAULTS[uiState.selectedScenario] || ["Reconnaissance"]).map((name) => ({
+              name,
+              status: "pending",
+              progress: 0,
+            }));
+
+        const existingCount = dom.killchainStepper.children.length;
+        const namesMatch = existingCount === list.length && list.every((p, idx) => {
+          const node = dom.killchainStepper.children[idx];
+          return node && node.dataset.phaseName === p.name;
+        });
+
+        if (!namesMatch) {
+          dom.killchainStepper.textContent = "";
+          list.forEach((p) => {
+            const item = document.createElement("div");
+            item.className = "step-item";
+            item.dataset.phaseName = p.name;
+
+            const badge = document.createElement("div");
+            badge.className = "step-badge";
+            badge.textContent = "•";
+
+            const main = document.createElement("div");
+            main.className = "step-main";
+
+            const top = document.createElement("div");
+            top.className = "step-top";
+            const title = document.createElement("span");
+            title.textContent = p.name;
+            const pct = document.createElement("span");
+            pct.className = "mono";
+            pct.style.color = "var(--muted)";
+            pct.textContent = "0%";
+            top.appendChild(title);
+            top.appendChild(pct);
+
+            const barBg = document.createElement("div");
+            barBg.className = "step-bar-bg";
+            const barFill = document.createElement("div");
+            barFill.className = "step-bar-fill";
+            barBg.appendChild(barFill);
+
+            main.appendChild(top);
+            main.appendChild(barBg);
+            item.appendChild(badge);
+            item.appendChild(main);
+            dom.killchainStepper.appendChild(item);
+          });
+        }
+
+        list.forEach((p, idx) => {
+          const item = dom.killchainStepper.children[idx];
+          if (!item) return;
+          item.className = `step-item ${p.status || "pending"}`;
+          const badge = item.querySelector(".step-badge");
+          badge.textContent = p.status === "done" ? "✓" : (p.status === "running" ? "↻" : "•");
+          item.dataset.targetPct = String(Number(p.progress || 0));
+        });
+      }
+
+      function showSummaryModal(summary) {
+        if (!summary) return;
+        dom.summaryGrid.textContent = "";
+        const items = [
+          ["Scenario", String(summary.scenario || "—")],
+          ["Duration", `${Number(summary.duration_sec || 0).toFixed(1)} s`],
+          ["Records → Engine", `${summary.records_sent_ok ?? summary.events_sent ?? 0} ok / ${summary.records_failed ?? 0} fail (${summary.ports_probed ?? 0} ports)`],
+          ["Endpoint Hits / Refused", `${summary.hits_accepted ?? 0} / ${summary.hits_blocked ?? 0}`],
+          [
+            "Defender Detection",
+            summary.defender_detected
+              ? `YES (${summary.defender_pattern || "ALERT"})`
+              : "Not observed",
+          ],
+          ["Target Isolated", summary.target_isolated ? "YES (503 Quarantined)" : "No"],
+        ];
+        for (const [k, v] of items) {
+          const box = document.createElement("div");
+          box.className = "sum-item";
+          const lbl = document.createElement("div");
+          lbl.className = "label-caps";
+          lbl.textContent = k;
+          const val = document.createElement("div");
+          val.className = "mono";
+          val.style.fontWeight = "700";
+          val.style.marginTop = "3px";
+          val.textContent = v;
+          box.appendChild(lbl);
+          box.appendChild(val);
+          dom.summaryGrid.appendChild(box);
+        }
+        dom.summaryModal.classList.add("open");
+      }
+
+      function renderDoctor(doc) {
+        if (!doc || typeof doc !== "object") return;
+        const ok = Boolean(doc.connected);
+        dom.engDocDot.className = "dot " + (ok ? "green" : (doc.last_error ? "red" : "amber"));
+        dom.engDocStatus.textContent = ok
+          ? "Engine: ONLINE"
+          : `Engine: ${doc.last_error || "UNREACHABLE"}`;
+        dom.engDocStatus.title = String(doc.engine_url || "");
+        dom.engDocRtt.textContent = (doc.rtt_ms !== null && doc.rtt_ms !== undefined) ? `${doc.rtt_ms} ms` : "— ms";
+        if (doc.last_ok_ts) {
+          const d = new Date(Number(doc.last_ok_ts) * 1000);
+          dom.engDocLastOk.textContent = `OK: ${d.toLocaleTimeString([], { hour12: false })}`;
+        } else {
+          dom.engDocLastOk.textContent = "OK: never";
+        }
+        if (!ok && doc.last_error) {
+          dom.engDocHint.className = "doctor-hint visible";
+          dom.engDocHint.textContent = `${doc.engine_url || ""}: ${doc.last_hint || doc.last_error}`;
+        } else {
+          dom.engDocHint.className = "doctor-hint";
+          dom.engDocHint.textContent = "";
+        }
+      }
+
+      function applyState(data) {
+        if (!data || typeof data !== "object") return;
+        const prevRunning = uiState.wasRunning;
+        uiState.latest = data;
+        const stats = data.stats || {};
+
+        dom.srcIpChip.textContent = `Source: ${data.src_ip || "—"}`;
+        dom.runBadge.textContent = data.running ? "RUNNING" : "IDLE";
+        dom.runBadge.style.color = data.running ? "var(--red)" : "var(--muted)";
+
+        dom.launchBtn.disabled = Boolean(data.running);
+        dom.abortBtn.disabled = !data.running;
+
+        dom.statEvents.textContent = String(stats.records_sent_ok ?? stats.events_sent ?? 0);
+        const failCount = Number(stats.records_failed ?? 0);
+        dom.statFailed.textContent = String(failCount);
+        dom.statFailed.style.color = failCount > 0 ? "var(--red)" : "var(--muted)";
+        dom.statPorts.textContent = String(stats.ports_probed ?? 0);
+        dom.statHits.textContent = `${stats.hits_accepted ?? 0} / ${stats.hits_blocked ?? 0}`;
+        dom.statElapsed.textContent = `${Number(stats.elapsed_sec || 0).toFixed(1)}s`;
+        dom.statRate.textContent = `${Number(stats.rate_eps || 0).toFixed(2)} /s`;
+
+        renderDoctor(data.doctor || stats.doctor);
+
+        dom.phaseSummaryText.textContent = `${data.progress ?? 0} / ${data.total ?? 0}`;
+        dom.ribbonScenarioTag.textContent = data.running
+          ? `RUNNING: ${data.scenario} (${data.phase || ""})`
+          : "NO ACTIVE RUN";
+
+        if (stats.target_isolated) {
+          dom.theatreStatus.textContent = "TARGET ISOLATED (SHIELD BLOCK)";
+          dom.theatreStatus.style.color = "var(--blue)";
+        } else if (data.running) {
+          dom.theatreStatus.textContent = `ACTIVE — ${data.phase || data.scenario}`;
+          dom.theatreStatus.style.color = "var(--red)";
+        } else {
+          dom.theatreStatus.textContent = "STANDBY";
+          dom.theatreStatus.style.color = "var(--muted)";
+        }
+
+        const detected = Boolean(stats.defender_detected);
+        dom.defenderBanner.classList.toggle("visible", detected);
+        if (detected) {
+          dom.defenderBannerText.textContent =
+            `⚠ Defender has detected this activity (${stats.defender_pattern || "ALERT"})`;
+          dom.defenderBannerSub.textContent = stats.target_isolated ? "QUARANTINED" : "IDS ALERT";
+        }
+
+        if (detected && !uiState.prevDetected) playTone("alert");
+        if (stats.target_isolated && !uiState.prevIsolated) playTone("blocked");
+        uiState.prevDetected = detected;
+        uiState.prevIsolated = Boolean(stats.target_isolated);
+
+        buildStepperPhases(stats.phases);
+        renderTelemetryTable(stats.telemetry);
+        syncTerminal(data.log);
+
+        // Summary modal trigger when run transitions running: true -> false
+        if (prevRunning && !data.running && stats.last_summary) {
+          const fin = stats.last_summary.finished_at;
+          if (fin && fin !== uiState.lastFinishedAt) {
+            uiState.lastFinishedAt = fin;
+            showSummaryModal(stats.last_summary);
+          }
+        }
+        uiState.wasRunning = Boolean(data.running);
+      }
+
+      // Operation Theatre Canvas + Smooth Stepper Bars Animation Loop
+      function drawTheatre(nowMs) {
+        // 1. Interpolate stepper progress bars smoothly
+        const children = dom.killchainStepper.children;
+        for (let i = 0; i < children.length; i++) {
+          const item = children[i];
+          const key = item.dataset.phaseName || String(i);
+          const target = Number(item.dataset.targetPct || 0);
+          const curr = uiState.phaseVisualPct[key] ?? 0;
+          const next = curr + (target - curr) * (uiState.reducedMotion ? 1 : 0.16);
+          uiState.phaseVisualPct[key] = Math.abs(target - next) < 0.2 ? target : next;
+          const fill = item.querySelector(".step-bar-fill");
+          const lbl = item.querySelector(".step-top .mono");
+          if (fill) fill.style.width = `${uiState.phaseVisualPct[key].toFixed(1)}%`;
+          if (lbl) lbl.textContent = `${Math.round(uiState.phaseVisualPct[key])}%`;
+        }
+
+        // 2. Render Network Theatre Canvas
+        const canvas = dom.theatreCanvas;
+        const stage = canvas.parentElement;
+        if (stage) {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const w = stage.clientWidth;
+          const h = stage.clientHeight;
+          if (w > 10 && h > 10) {
+            if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+              canvas.width = Math.floor(w * dpr);
+              canvas.height = Math.floor(h * dpr);
+            }
+            const ctx = canvas.getContext("2d");
+            ctx.save();
+            ctx.scale(dpr, dpr);
+            ctx.clearRect(0, 0, w, h);
+
+            const st = uiState.latest || {};
+            const stats = st.stats || {};
+            const running = Boolean(st.running);
+            const isolated = Boolean(stats.target_isolated);
+            const rate = Number(stats.rate_eps || 0);
+
+            const atk = { x: w * 0.18, y: h * 0.52 };
+            const tgt = { x: w * 0.70, y: h * 0.52 };
+            const ghosts = [
+              { x: w * 0.44, y: h * 0.18, label: "srv-core" },
+              { x: w * 0.87, y: h * 0.22, label: "db-ledger" },
+              { x: w * 0.88, y: h * 0.80, label: "web-portal" },
+              { x: w * 0.45, y: h * 0.85, label: "iot-node" },
+            ];
+
+            // Faint ghost links
+            ctx.strokeStyle = "rgba(152, 152, 184, 0.14)";
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 5]);
+            for (const g of ghosts) {
+              ctx.beginPath();
+              ctx.moveTo(tgt.x, tgt.y);
+              ctx.lineTo(g.x, g.y);
+              ctx.stroke();
+            }
+
+            // Primary attacker -> target dashed lane
+            ctx.strokeStyle = isolated
+              ? "rgba(108, 140, 255, 0.45)"
+              : (running ? "rgba(255, 77, 90, 0.55)" : "rgba(155, 92, 255, 0.3)");
+            ctx.lineWidth = running ? 2.2 : 1.5;
+            ctx.setLineDash([8, 6]);
+            if (running && !uiState.reducedMotion) {
+              ctx.lineDashOffset = -(nowMs * 0.04);
+            }
+            ctx.beginPath();
+            ctx.moveTo(atk.x, atk.y);
+            ctx.lineTo(tgt.x, tgt.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.lineDashOffset = 0;
+
+            // Spawn packets proportional to real send rate
+            if (running && !uiState.reducedMotion) {
+              const spawnEvery = Math.max(220, 720 - Math.min(2.0, rate) * 210);
+              if (nowMs - uiState.lastPacketSpawn > spawnEvery) {
+                uiState.lastPacketSpawn = nowMs;
+                uiState.particles.push({ t: 0, speed: 0.014 + Math.min(2.0, rate) * 0.008 });
+              }
+            }
+
+            // Shield barrier X if isolated
+            const barrierX = tgt.x - 48;
+            if (isolated) {
+              ctx.save();
+              ctx.strokeStyle = "#6c8cff";
+              ctx.lineWidth = 3;
+              ctx.shadowColor = "rgba(108, 140, 255, 0.7)";
+              ctx.shadowBlur = 12;
+              ctx.beginPath();
+              ctx.arc(tgt.x, tgt.y, 48, Math.PI * 0.65, Math.PI * 1.35);
+              ctx.stroke();
+              ctx.restore();
+            }
+
+            // Update & draw flying packets
+            for (let i = uiState.particles.length - 1; i >= 0; i--) {
+              const p = uiState.particles[i];
+              p.t += p.speed;
+              const px = atk.x + (tgt.x - atk.x) * p.t;
+              const py = atk.y + Math.sin(p.t * Math.PI) * -10;
+              if (isolated && px >= barrierX) {
+                for (let s = 0; s < 5; s++) {
+                  uiState.sparks.push({
+                    x: barrierX,
+                    y: py,
+                    vx: -1.4 - Math.random() * 1.6,
+                    vy: (Math.random() - 0.5) * 3.0,
+                    alpha: 1,
+                  });
+                }
+                uiState.particles.splice(i, 1);
+                continue;
+              }
+              if (p.t >= 0.96) {
+                uiState.particles.splice(i, 1);
+                continue;
+              }
+              ctx.fillStyle = isolated ? "#6c8cff" : "#ff4d5a";
+              ctx.shadowColor = ctx.fillStyle;
+              ctx.shadowBlur = 8;
+              ctx.beginPath();
+              ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.shadowBlur = 0;
+            }
+
+            // Shield deflection sparks
+            for (let i = uiState.sparks.length - 1; i >= 0; i--) {
+              const sp = uiState.sparks[i];
+              sp.x += sp.vx;
+              sp.y += sp.vy;
+              sp.alpha -= 0.05;
+              if (sp.alpha <= 0) {
+                uiState.sparks.splice(i, 1);
+                continue;
+              }
+              ctx.fillStyle = `rgba(108, 140, 255, ${sp.alpha.toFixed(2)})`;
+              ctx.beginPath();
+              ctx.arc(sp.x, sp.y, 2.4, 0, Math.PI * 2);
+              ctx.fill();
+            }
+
+            // Ghost nodes
+            for (const g of ghosts) {
+              ctx.fillStyle = "rgba(20, 20, 36, 0.7)";
+              ctx.strokeStyle = "rgba(152, 152, 184, 0.25)";
+              ctx.lineWidth = 1;
+              ctx.beginPath();
+              ctx.arc(g.x, g.y, 13, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.stroke();
+
+              ctx.fillStyle = "rgba(152, 152, 184, 0.55)";
+              ctx.font = "10px ui-monospace, monospace";
+              ctx.textAlign = "center";
+              ctx.fillText(g.label, g.x, g.y + 24);
+            }
+
+            // Attacker Node (left)
+            ctx.fillStyle = "rgba(40, 12, 20, 0.95)";
+            ctx.strokeStyle = "#ff4d5a";
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.arc(atk.x, atk.y, 30, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = "#ffd6da";
+            ctx.font = "bold 10px system-ui, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("ATTACKER", atk.x, atk.y + 3);
+            ctx.fillStyle = "#9898b8";
+            ctx.font = "10px ui-monospace, monospace";
+            ctx.fillText(st.src_ip || "Device C", atk.x, atk.y + 45);
+
+            // Target Node (centre/right)
+            const tgtInfo = stats.target || {};
+            ctx.save();
+            ctx.fillStyle = isolated
+              ? "rgba(16, 26, 54, 0.94)"
+              : (running ? "rgba(46, 14, 24, 0.95)" : "rgba(20, 28, 44, 0.95)");
+            ctx.strokeStyle = isolated ? "#6c8cff" : (running ? "#ff4d5a" : "#9b5cff");
+            ctx.lineWidth = 2.5;
+            if (isolated) ctx.setLineDash([5, 4]);
+            ctx.beginPath();
+            ctx.arc(tgt.x, tgt.y, 32, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            ctx.restore();
+
+            ctx.fillStyle = "#eef0f8";
+            ctx.font = "bold 10px system-ui, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText(isolated ? "ISOLATED" : "TARGET", tgt.x, tgt.y + 3);
+            ctx.fillStyle = "#9898b8";
+            ctx.font = "10px ui-monospace, monospace";
+            ctx.fillText(tgtInfo.ip || tgtInfo.name || "Device B", tgt.x, tgt.y + 47);
+
+            ctx.restore();
+          }
+        }
+
+        requestAnimationFrame(drawTheatre);
+      }
+
+      // SSE + 700 ms polling fallback
+      function setConnBadge(dotCls, txt) {
+        dom.sseDot.className = "dot " + dotCls;
+        dom.sseLabel.textContent = txt;
+      }
+
+      function startPollingFallback() {
+        if (uiState.pollTimer) return;
+        setConnBadge("amber", "polling");
+        uiState.pollTimer = setInterval(async () => {
+          try {
+            const st = await fetchWithTimeout("/api/state");
+            applyState(st);
+          } catch (_err) {
+            setConnBadge("red", "reconnecting");
+          }
+        }, 700);
+      }
+
+      function stopPollingFallback() {
+        if (uiState.pollTimer) {
+          clearInterval(uiState.pollTimer);
+          uiState.pollTimer = null;
+        }
+      }
+
+      function connectSSE() {
+        if (uiState.sse) {
+          try { uiState.sse.close(); } catch (_err) {}
+          uiState.sse = null;
+        }
+        if (typeof EventSource === "undefined") {
+          startPollingFallback();
+          return;
+        }
+        try {
+          const es = new EventSource("/events");
+          uiState.sse = es;
+          es.onopen = () => {
+            uiState.sseRetryMs = 1000;
+            stopPollingFallback();
+            setConnBadge("green", "live");
+          };
+          es.onmessage = (ev) => {
+            try {
+              uiState.sseRetryMs = 1000;
+              stopPollingFallback();
+              setConnBadge("green", "live");
+              applyState(JSON.parse(ev.data));
+            } catch (_err) {}
+          };
+          es.onerror = () => {
+            try { es.close(); } catch (_err) {}
+            uiState.sse = null;
+            setConnBadge("amber", "reconnecting");
+            startPollingFallback();
+            const wait = uiState.sseRetryMs;
+            uiState.sseRetryMs = wait === 1000 ? 2000 : 5000;
+            if (uiState.sseTimer) clearTimeout(uiState.sseTimer);
+            uiState.sseTimer = setTimeout(connectSSE, wait);
+          };
+        } catch (_err) {
+          startPollingFallback();
+        }
+      }
+
+      // Actions
+      async function handleProbe() {
+        const victimUrl = dom.victimUrlInput.value.trim();
+        safeSetLS("cybershield_victim_url", victimUrl);
+        dom.probeResult.className = "probe-result mono";
+        dom.probeResult.textContent = "Checking…";
+        try {
+          const res = await fetchWithTimeout("/api/probe", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ victim_url: victimUrl }),
+          });
+          dom.probeResult.className = "probe-result mono ok";
+          dom.probeResult.textContent = `✓ ${res.name || res.device_id} (${res.role}, ${res.ip}, ${res.mode})`;
+        } catch (err) {
+          dom.probeResult.className = "probe-result mono err";
+          dom.probeResult.textContent = `✗ ${err.message || "Probe failed"}`;
+        }
+      }
+
+      async function handleTestEngine() {
+        const engineUrl = dom.engineUrlInput.value.trim();
+        if (engineUrl) safeSetLS("cybershield_engine_url_v2", engineUrl);
+        dom.testEngineBtn.disabled = true;
+        dom.testEngineBtn.textContent = "Testing…";
+        try {
+          const res = await fetchWithTimeout("/api/test-engine", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ engine_url: engineUrl || null }),
+          });
+          if (res && res.doctor) renderDoctor(res.doctor);
+        } catch (err) {
+          dom.engDocDot.className = "dot red";
+          dom.engDocStatus.textContent = "Engine: test failed";
+          dom.engDocHint.className = "doctor-hint visible";
+          dom.engDocHint.textContent = err && err.message ? err.message : "Invalid Engine URL";
+        } finally {
+          dom.testEngineBtn.disabled = false;
+          dom.testEngineBtn.textContent = "Test connection";
+        }
+      }
+
+      async function handleLaunch() {
+        const engineUrl = dom.engineUrlInput.value.trim();
+        const victimUrl = dom.victimUrlInput.value.trim();
+        safeSetLS("cybershield_engine_url_v2", engineUrl);
+        safeSetLS("cybershield_victim_url", victimUrl);
+        dom.summaryModal.classList.remove("open");
+        try {
+          await fetchWithTimeout("/api/start", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              engine_url: engineUrl,
+              victim_url: victimUrl,
+              scenario: uiState.selectedScenario,
+              speed: uiState.selectedSpeed,
+            }),
+          });
+          playTone("start");
+          const st = await fetchWithTimeout("/api/state");
+          applyState(st);
+        } catch (err) {
+          dom.probeResult.className = "probe-result mono err";
+          dom.probeResult.textContent = `✗ ${err.message || "Launch failed"}`;
+        }
+      }
+
+      async function handleAbort() {
+        try {
+          await fetchWithTimeout("/api/stop", { method: "POST" });
+        } catch (_err) {}
+      }
+
+      function exportLogs() {
+        const logs = (uiState.latest && Array.isArray(uiState.latest.log)) ? uiState.latest.log : [];
+        const lines = [
+          "CyberShield AI — Attack Simulator Export (SIMULATION ONLY)",
+          `Exported: ${new Date().toISOString()}`,
+          "",
+          ...logs.map((e) => formatLine(e)),
+        ];
+        const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `cybershield_sim_${uiState.selectedScenario || "log"}.txt`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+      }
+
+      // Wire events
+      dom.scenarioCards.addEventListener("click", (e) => {
+        const card = e.target.closest("[data-scenario]");
+        if (!card) return;
+        uiState.selectedScenario = card.dataset.scenario;
+        dom.scenarioCards.querySelectorAll(".sc-card").forEach((c) => {
+          c.classList.toggle("selected", c === card);
+        });
+        if (!uiState.latest || !uiState.latest.running) {
+          uiState.phaseVisualPct = {};
+          buildStepperPhases(null);
+        }
+      });
+
+      document.querySelectorAll("[data-speed]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          uiState.selectedSpeed = btn.dataset.speed;
+          document.querySelectorAll("[data-speed]").forEach((b) => {
+            b.classList.toggle("active", b === btn);
+          });
+        });
+      });
+
+      dom.engineUrlInput.addEventListener("change", () => {
+        safeSetLS("cybershield_engine_url_v2", dom.engineUrlInput.value.trim());
+      });
+      dom.victimUrlInput.addEventListener("change", () => {
+        safeSetLS("cybershield_victim_url", dom.victimUrlInput.value.trim());
+      });
+
+      dom.probeBtn.addEventListener("click", handleProbe);
+      dom.testEngineBtn.addEventListener("click", handleTestEngine);
+      dom.launchBtn.addEventListener("click", handleLaunch);
+      dom.abortBtn.addEventListener("click", handleAbort);
+      dom.soundToggleBtn.addEventListener("click", () => setSound(!uiState.soundOn));
+      dom.closeModalBtn.addEventListener("click", () => dom.summaryModal.classList.remove("open"));
+      dom.exportLogBtn.addEventListener("click", exportLogs);
+      dom.runAgainBtn.addEventListener("click", () => {
+        dom.summaryModal.classList.remove("open");
+        handleLaunch();
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape") {
+          dom.summaryModal.classList.remove("open");
+        }
+      });
+
+      // Init
+      setSound(safeGetLS("cybershield_atk_sound") === "1");
+      const savedEngineV2 = safeGetLS("cybershield_engine_url_v2");
+      const legacyEngine = safeGetLS("cybershield_engine_url");
+      const migratedEngine = (legacyEngine && !/:8100\/?$/.test(legacyEngine)) ? legacyEngine : "";
+      const effectiveSavedEngine = savedEngineV2 || migratedEngine;
+      dom.engineUrlInput.value = effectiveSavedEngine || "http://127.0.0.1:8000";
+      dom.victimUrlInput.value = safeGetLS("cybershield_victim_url") || "http://127.0.0.1:9001";
+
+      fetchWithTimeout("/api/config").then((cfg) => {
+        if (!effectiveSavedEngine && cfg.default_engine) {
+          dom.engineUrlInput.value = cfg.default_engine;
+        }
+        if (!safeGetLS("cybershield_victim_url") && cfg.default_victim) {
+          dom.victimUrlInput.value = cfg.default_victim;
+        }
+      }).catch(() => {});
+
+      buildStepperPhases(null);
+      renderTelemetryTable([]);
+
+      const clockTimer = setInterval(() => {
+        dom.clockChip.textContent = new Date().toLocaleTimeString([], { hour12: false });
+      }, 1000);
+      dom.clockChip.textContent = new Date().toLocaleTimeString([], { hour12: false });
+
+      fetchWithTimeout("/api/state").then(applyState).catch(() => {});
+      connectSSE();
+      requestAnimationFrame(drawTheatre);
+
+      window.addEventListener("beforeunload", () => {
+        clearInterval(clockTimer);
+        stopPollingFallback();
+        if (uiState.sse) try { uiState.sse.close(); } catch (_err) {}
+      });
+    })();
+  </script>
+</body>
+</html>

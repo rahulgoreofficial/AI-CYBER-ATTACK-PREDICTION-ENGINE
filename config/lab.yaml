@@ -1,0 +1,118 @@
+# CyberShield AI — Single Source of Lab Configuration (Stage S0 Baseline)
+# ==============================================================================
+# This file documents and centralizes the default runtime settings across:
+#   - Device A: Main CyberShield AI Backend (port 8000) & Dashboard (port 5173)
+#   - Device B: Monitored Endpoint Simulator (target_app, port 9001)
+#   - Device C: Synthetic Telemetry Generator (attacker_app, port 9002)
+#   - Standalone Mock Engine (mock_engine, port 8100 — testing only)
+#
+# Stage S0 note: Created and documented in S0 without altering existing app
+# startup behavior yet; S1 will wire runtime loaders to read this file with
+# environment variable and CLI flag overrides taking precedence:
+#   CLI flags  >  Environment variables (CYBERSHIELD_*)  >  config/lab.yaml
+# ==============================================================================
+
+version: 1
+provenance: "lab_generated"
+
+engine:
+  host: "0.0.0.0"
+  port: 8000                        # Override: CYBERSHIELD_PORT
+  default_url: "http://127.0.0.1:8000"  # Override: CYBERSHIELD_ENGINE_URL
+  advertise_ip: null                # Optional explicit LAN IP override (CYBERSHIELD_PUBLIC_IP)
+  db_path: "data/sim_audit.db"      # Override: CYBERSHIELD_SIM_AUDIT_DB
+  topology_path: "config/sim_topology.json"
+  ping_service_name: "cybershield-engine"
+  ping_version: "1.0.0"
+
+dashboard:
+  host: "0.0.0.0"
+  port: 5173
+  default_url: "http://127.0.0.1:5173"
+  ws_path: "/ws/network"
+  rest_fallback_poll_ms: 2000
+
+endpoint:
+  host: "0.0.0.0"
+  port: 9001                        # Override: CYBERSHIELD_TARGET_PORT or --port
+  default_url: "http://127.0.0.1:9001"  # Override: CYBERSHIELD_VICTIM_URL
+  advertise_ip: null                # Override: --public-ip / CYBERSHIELD_PUBLIC_IP
+  default_role: "workstation"
+  valid_roles:
+    - "workstation"
+    - "server"
+    - "web_server"
+    - "database"
+    - "iot"
+    - "mobile"
+  heartbeat_interval_s: 1.5
+  backoff_schedule_s: [1.0, 2.0, 3.0]
+  under_attack_ttl_s: 4.0
+  http_timeout_connect_s: 2.0
+  http_timeout_read_s: 3.0
+  sound_default: false
+
+generator:
+  host: "0.0.0.0"
+  port: 9002                        # Override: CYBERSHIELD_GENERATOR_PORT or --port
+  default_url: "http://127.0.0.1:9002"
+  advertise_ip: null                # Override: --public-ip / CYBERSHIELD_PUBLIC_IP
+  default_victim_url: "http://127.0.0.1:9001"  # Override: CYBERSHIELD_VICTIM_URL or --victim
+  rate_cap_rps: 2.0                 # Safety cap: <= 2 requests/sec
+  min_event_gap_s: 0.508
+  sliding_window_s: 1.02
+  max_records_per_request: 10       # P0 target cap (baseline engine accepts up to 50)
+  http_timeout_connect_s: 2.0
+  http_timeout_read_s: 3.0
+  sound_default: false
+  valid_scenarios:
+    - "recon_scan"
+    - "burst"
+    - "killchain"
+  valid_speeds:
+    - "normal"
+    - "slow"
+
+mock_engine:
+  host: "0.0.0.0"
+  port: 8100
+  default_url: "http://127.0.0.1:8100"
+  testing_only: true
+
+detector:
+  window_s: 10.0
+  port_scan_min_ports: 8            # >= 8 distinct dst_port in window -> PORT_SCAN_PATTERN (T1046/TA0007)
+  burst_min_flows: 30               # >= 30 summed flows across <= burst_max_ports -> HIGH_RATE_BURST (T1499/TA0040)
+  burst_max_ports: 2
+  alert_cooldown_s: 30.0
+  multi_stage_window_s: 60.0
+  max_events_per_ingest_baseline: 50
+  valid_flows_range: [1, 500]
+  valid_port_range: [1, 65535]
+
+lifecycle:
+  stale_after_s: 10.0               # Endpoint offline if no heartbeat for 10s
+  quiet_close_s: 60.0               # Contained incident auto-closes after 60s of quiet
+  history_limit: 20
+  audit_limit: 300
+  telemetry_recent_limit: 100
+  control_push_timeout_s: 2.0
+
+forecast:
+  default_mode: "markov"
+  valid_modes:
+    - "top_ranked"
+    - "weighted_random"
+    - "markov"
+  auto_isolate: false
+
+env_overrides:
+  CYBERSHIELD_LAB_CONFIG: "Path to alternate YAML lab config (default config/lab.yaml)"
+  CYBERSHIELD_ENGINE_URL: "engine.default_url"
+  CYBERSHIELD_PORT: "engine.port"
+  CYBERSHIELD_PUBLIC_IP: "engine.advertise_ip / companion advertise_ip"
+  CYBERSHIELD_SIM_AUDIT_DB: "engine.db_path"
+  CYBERSHIELD_TARGET_PORT: "endpoint.port"
+  CYBERSHIELD_GENERATOR_PORT: "generator.port"
+  CYBERSHIELD_VICTIM_URL: "generator.default_victim_url"
+  CYBERSHIELD_RATE_CAP_RPS: "generator.rate_cap_rps"

@@ -17,12 +17,16 @@ router = APIRouter(prefix="/api", tags=["Risk"])
 @router.get("/risk", response_model=RiskResponse)
 async def get_risk(
     window_id: Optional[int] = Query(None, description="Time window ID (default: latest)"),
-    source: Optional[str] = Query("lan", description="'lan' for real network devices, 'campus' for benchmark"),
+    source: Optional[str] = Query("lan", description="'lan', 'campus', or 'sim' for live simulation lab"),
 ):
     """
     Get dynamic risk scores for all devices.
-    Defaults to real physical LAN devices, or enterprise campus simulation.
+    Defaults to real physical LAN devices, enterprise campus simulation, or live lab ('sim').
     """
+    if source == "sim":
+        from backend.app.services.sim_bridge import get_sim_bridge
+        return get_sim_bridge().get_lab_risk_scores()
+
     if source == "lan":
         from backend.app.services.lan_service import get_lan_risk_scores
         return get_lan_risk_scores()

@@ -207,6 +207,9 @@ def calculate_device_dynamic_risk(
     attack_probability: float,
     anomaly_score: float,
     weights: Optional[dict[str, float]] = None,
+    device_meta: Optional[dict[str, Any]] = None,
+    exposure_override: Optional[float] = None,
+    recency_score: float = 0.5,
 ) -> dict[str, Any]:
     """
     Calculate dynamic risk score for a single device using multi-factor formula:
@@ -215,10 +218,10 @@ def calculate_device_dynamic_risk(
     store = get_data_store()
     w = {**DEFAULT_WEIGHTS, **(weights or {})}
 
-    device_info = store.get_device_info(device_id) or {}
+    device_info = device_meta if device_meta is not None else (store.get_device_info(device_id) or {})
     criticality = float(device_info.get("criticality", 0.5))
     vulnerability = float(device_info.get("vulnerability", 0.3))
-    exposure = store.get_topology_exposure(device_id)
+    exposure = float(exposure_override) if exposure_override is not None else store.get_topology_exposure(device_id)
 
     raw_risk = (
         (w["w_prob"] * attack_probability) +
@@ -236,7 +239,7 @@ def calculate_device_dynamic_risk(
         "vulnerability_score": vulnerability,
         "topology_exposure": exposure,
         "asset_criticality": criticality,
-        "recency_score": 0.5,
+        "recency_score": recency_score,
         "dynamic_risk_score": dynamic_risk,
         "risk_level": store.get_risk_level(dynamic_risk),
     }
@@ -260,10 +263,16 @@ def get_predictions(
         window_id = store.get_latest_window_id()
 
     prob_map, anom_map, latency_ms = predict_window_probabilities(window_id, model_name=model)
+    from backend.app.services.sim_bridge import get_sim_bridge
+    bridge = get_sim_bridge()
 
     device_records = []
     for dev_id, prob in prob_map.items():
         anom = anom_map.get(dev_id, 0.0)
+        boost = bridge.get_node_anomaly_boost(dev_id)
+        if boost > 0.0:
+            anom = min(1.0, max(anom, boost))
+            prob = min(1.0, max(prob, round(boost * 0.85, 4)))
         risk_profile = calculate_device_dynamic_risk(dev_id, prob, anom, weights=weights)
         device_info = store.get_device_info(dev_id) or {}
         risk_profile.update({

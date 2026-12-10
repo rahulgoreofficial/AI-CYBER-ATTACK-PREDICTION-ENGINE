@@ -9,7 +9,7 @@ import {
  * MetricsPanel — Model performance comparison with metric cards,
  * radar chart, and bar chart visualization.
  */
-export default function MetricsPanel({ evaluation }) {
+export default function MetricsPanel({ evaluation, simMetrics = null }) {
   const [view, setView] = useState('cards');
 
   if (!evaluation || !evaluation.models?.length) {
@@ -29,7 +29,7 @@ export default function MetricsPanel({ evaluation }) {
     );
   }
 
-  const { models, best_model, best_f1 } = evaluation;
+  const { models, best_model } = evaluation;
 
   // Colors for models
   const modelColors = [
@@ -202,6 +202,53 @@ export default function MetricsPanel({ evaluation }) {
           </ResponsiveContainer>
         </div>
       )}
+
+      {/* Lab Run Metrics Card (synthetic lab runs) */}
+      <div
+        style={{
+          marginTop: 'var(--space-lg)',
+          padding: 'var(--space-md)',
+          borderRadius: 'var(--radius-md)',
+          border: '1px solid rgba(155, 92, 255, 0.35)',
+          background: 'rgba(155, 92, 255, 0.08)',
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
+          <span style={{ fontSize: '0.74rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+            Lab Run Metrics (synthetic lab runs)
+          </span>
+          <span className="sim-source-notice">Source: synthetic lab telemetry · {simMetrics?.count ?? 0} run(s)</span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '8px', fontSize: '0.75rem' }}>
+          <div className="metric-card" style={{ padding: '8px' }}>
+            <div className="metric-card__name">Detection Latency</div>
+            <div className="font-mono" style={{ fontWeight: 700, color: 'var(--sim-green)' }}>
+              {simMetrics?.detection_latency_s?.median != null
+                ? `${simMetrics.detection_latency_s.median}s med`
+                : '—'}
+            </div>
+            <div className="metric-card__sub">
+              min {simMetrics?.detection_latency_s?.min ?? '—'}s · max {simMetrics?.detection_latency_s?.max ?? '—'}s
+            </div>
+          </div>
+          <div className="metric-card" style={{ padding: '8px' }}>
+            <div className="metric-card__name">Forecast Latency</div>
+            <div className="font-mono" style={{ fontWeight: 700, color: 'var(--sim-amber)' }}>
+              {simMetrics?.forecast_latency_s?.median != null
+                ? `${simMetrics.forecast_latency_s.median}s`
+                : '—'}
+            </div>
+          </div>
+          <div className="metric-card" style={{ padding: '8px' }}>
+            <div className="metric-card__name">Time to Contain</div>
+            <div className="font-mono" style={{ fontWeight: 700, color: 'var(--sim-blue)' }}>
+              {simMetrics?.time_to_contain_s?.median != null
+                ? `${simMetrics.time_to_contain_s.median}s`
+                : '—'}
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
