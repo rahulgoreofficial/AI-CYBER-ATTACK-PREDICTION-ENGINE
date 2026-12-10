@@ -1,0 +1,68 @@
+{
+  "provenance": "lab_generated",
+  "split": "unseen_topologies.test (noisy + decoy stress)",
+  "train_windows": 13927,
+  "test_windows": 7054,
+  "results": {
+    "rule_detector": {
+      "n_windows": 7054,
+      "positives": 3545,
+      "negatives": 3509,
+      "precision": 1.0,
+      "recall": 0.07334,
+      "f1": 0.13666,
+      "roc_auc": 0.68381,
+      "pr_auc": 0.68815,
+      "mean_delay_s": 1.6931,
+      "p95_delay_s": 3.3166,
+      "tp": 260,
+      "fp": 0,
+      "fn": 3285
+    },
+    "isolation_forest_benign": {
+      "n_windows": 7054,
+      "positives": 3545,
+      "negatives": 3509,
+      "precision": 0.7202,
+      "recall": 0.60339,
+      "f1": 0.65664,
+      "roc_auc": 0.72043,
+      "pr_auc": 0.74429,
+      "mean_delay_s": 0.5577,
+      "p95_delay_s": 3.1786,
+      "tp": 2139,
+      "fp": 831,
+      "fn": 1406
+    },
+    "xgboost_classifier": {
+      "n_windows": 7054,
+      "positives": 3545,
+      "negatives": 3509,
+      "precision": 0.91227,
+      "recall": 0.66291,
+      "f1": 0.76785,
+      "roc_auc": 0.88957,
+      "pr_auc": 0.90378,
+      "mean_delay_s": 0.5577,
+      "p95_delay_s": 3.1786,
+      "tp": 2350,
+      "fp": 226,
+      "fn": 1195
+    },
+    "hybrid_rule_plus_ml": {
+      "n_windows": 7054,
+      "positives": 3545,
+      "negatives": 3509,
+      "precision": 0.91227,
+      "recall": 0.66291,
+      "f1": 0.76785,
+      "roc_auc": 0.88117,
+      "pr_auc": 0.89911,
+      "mean_delay_s": 0.5577,
+      "p95_delay_s": 3.1786,
+      "tp": 2350,
+      "fp": 226,
+      "fn": 1195
+    }
+  }
+}

@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict, deque
 import csv
+import importlib.util
 import io
 import json
 import logging
@@ -52,14 +53,17 @@ from research.forecast.features import (
     FEATURE_SCHEMA_VERSION,
     build_topology_cache,
     extract_candidate_features,
+    extract_incident_properties,
     load_feature_schema,
 )
+from research.forecast.window_detector import WindowDetectorModel
 
 logger = logging.getLogger("backend.sim_bridge")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 TOPOLOGY_CONFIG_PATH = PROJECT_ROOT / "config" / "sim_topology.json"
 AUDIT_DB_PATH = PROJECT_ROOT / "data" / "sim_audit.db"
+DETECTOR_MODEL_DIR = PROJECT_ROOT / "models" / "detector_v1"
 
 VALID_MODES = {"top_ranked", "weighted_random", "markov"}
 VALID_STATES = {"normal", "under_attack", "predicted", "isolated"}
@@ -321,9 +325,21 @@ class SimBridge:
         self._boost_updated_mono: dict[str, float] = {}
 
         self._incident: Optional[dict[str, Any]] = None
+        self._latest_incident_properties: Optional[dict[str, Any]] = None
         self._alerts: list[dict[str, Any]] = []
         self._audit: list[dict[str, Any]] = []
         self._history: list[dict[str, Any]] = []
+        self._campaigns: dict[str, dict[str, Any]] = {}
+        self._source_events: dict[str, deque[dict[str, Any]]] = defaultdict(lambda: deque(maxlen=150))
+        self._known_sources: set[str] = set()
+        self._ml_window_scores: dict[tuple[str, str], dict[str, Any]] = {}
+        self._window_detector: Optional[WindowDetectorModel] = None
+        if (DETECTOR_MODEL_DIR / "detector_metadata.json").exists():
+            try:
+                use_xgb = importlib.util.find_spec("xgboost") is not None
+                self._window_detector = WindowDetectorModel.load(DETECTOR_MODEL_DIR, allow_pickle_iforest=use_xgb)
+            except Exception as exc:
+                logger.warning("Failed loading ML window detector from %s: %s", DETECTOR_MODEL_DIR, exc)
         self._telemetry_recent: list[dict[str, Any]] = []
         self._telemetry_batch: list[dict[str, Any]] = []
         self._telemetry_rate_stamps: deque[float] = deque(maxlen=120)
@@ -453,6 +469,26 @@ class SimBridge:
                     "INSERT OR IGNORE INTO schema_migrations (version, applied_at, name) VALUES (?, ?, ?)",
                     (2, time.time(), "v2_provenance_and_indexes"),
                 )
+
+            # Migration v3: persisted per-source campaigns table (Stage S5)
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS campaigns (
+                    id TEXT PRIMARY KEY,
+                    src_ip TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    updated_ts REAL NOT NULL,
+                    campaign_json TEXT NOT NULL,
+                    provenance TEXT NOT NULL DEFAULT 'lab_generated'
+                )
+                """
+            )
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_campaigns_src_ip ON campaigns(src_ip)")
+            if 3 not in applied:
+                conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations (version, applied_at, name) VALUES (?, ?, ?)",
+                    (3, time.time(), "v3_campaigns_table"),
+                )
             conn.commit()
 
     def _load_persisted_state(self) -> None:
@@ -486,6 +522,19 @@ class SimBridge:
                         if isinstance(item, dict):
                             item.setdefault("provenance", "lab_generated")
                             self._history.append(item)
+                    except Exception:
+                        pass
+
+                camp_rows = conn.execute(
+                    "SELECT src_ip, campaign_json FROM campaigns ORDER BY updated_ts DESC LIMIT 50"
+                ).fetchall()
+                self._campaigns = {}
+                for r in reversed(camp_rows):
+                    try:
+                        c_obj = json.loads(r["campaign_json"])
+                        if isinstance(c_obj, dict) and c_obj.get("src_ip"):
+                            self._campaigns[str(c_obj["src_ip"])] = c_obj
+                            self._known_sources.add(str(c_obj["src_ip"]))
                     except Exception:
                         pass
         except Exception as exc:
@@ -533,6 +582,28 @@ class SimBridge:
                 conn.commit()
         except Exception as exc:
             logger.debug("SQLite incident upsert failed: %s", exc)
+
+    def _persist_campaign(self, camp: dict[str, Any]) -> None:
+        try:
+            with sqlite3.connect(str(self._db_path), timeout=5.0) as conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO campaigns (
+                        id, src_ip, status, updated_ts, campaign_json, provenance
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        camp["campaign_id"],
+                        camp["src_ip"],
+                        camp["status"],
+                        float(camp.get("updated_ts", time.time())),
+                        json.dumps(camp),
+                        "lab_generated",
+                    ),
+                )
+                conn.commit()
+        except Exception as exc:
+            logger.debug("SQLite campaign upsert failed: %s", exc)
 
     def _reset_devices_locked(self) -> None:
         now = time.time()
@@ -1011,6 +1082,22 @@ class SimBridge:
         if len(self._history) > 20:
             self._history = self._history[-20:]
         self._persist_incident(inc)
+        src_ip = inc.get("src_ip")
+        if src_ip and src_ip in self._campaigns:
+            camp = self._campaigns[src_ip]
+            if camp.get("status") != "closed":
+                camp["status"] = "closed"
+                camp["updated_ts"] = now_wall
+                camp["timeline"].append({
+                    "ts": now_wall,
+                    "event": "campaign_closed",
+                    "node_id": inc.get("victim"),
+                    "detail": f"Campaign closed ({reason})",
+                })
+                if len(camp["timeline"]) > 100:
+                    camp["timeline"] = camp["timeline"][-100:]
+                self._persist_campaign(camp)
+                self._emit_locked("campaign_update", {"campaign": dict(camp)})
         self._emit_locked("sim_incident_closed", {"incident_id": inc["id"], "reason": reason, "incident": inc})
         self._incident = None
 
@@ -1063,6 +1150,10 @@ class SimBridge:
             self._alerts.clear()
             self._telemetry_recent.clear()
             self._telemetry_batch.clear()
+            self._source_events.clear()
+            self._ml_window_scores.clear()
+            self._campaigns.clear()
+            self._latest_incident_properties = None
             self._telemetry_rate_stamps.clear()
             self._last_telemetry_wall = None
             if self._incident:
@@ -1349,6 +1440,7 @@ class SimBridge:
                 if not dq or (now_mono - dq[-1][1]) > float(self.config["window_s"]):
                     self._first_seen[key] = (now_wall, now_mono)
                 dq.append((now_wall, now_mono, ev.dst_port, ev.flows))
+                self._source_events[ev.src_ip].append(rec)
                 touched.add(key)
 
                 if self._incident and self._incident.get("victim") == ev.dst_id:
@@ -1372,6 +1464,23 @@ class SimBridge:
 
         ports = {p for _, _, p, _ in dq}
         flows = sum(f for _, _, _, f in dq)
+
+        # Compute ML anomaly score & XGBoost window classifier probabilities purely from observable records
+        ml_info: dict[str, Any] = {
+            "iforest_anomaly": 0.0,
+            "xgb_predicted_class": "benign",
+            "xgb_attack_probability": 0.0,
+            "xgb_class_probs": {"benign": 1.0, "PORT_SCAN_PATTERN": 0.0, "HIGH_RATE_BURST": 0.0, "LATERAL_PROBE": 0.0},
+            "scorer_mode": "unavailable",
+        }
+        src_evs_list = list(self._source_events.get(src, ()))
+        win_evs = [r for r in src_evs_list if r.get("dst_id") == dst and (now_wall - float(r.get("ts", 0.0))) <= win_s]
+        if self._window_detector is not None and win_evs:
+            try:
+                ml_info = self._window_detector.score_window(win_evs)
+            except Exception as exc:
+                logger.debug("ML window score error: %s", exc)
+        self._ml_window_scores[key] = ml_info
 
         pattern: Optional[str] = None
         if len(ports) >= int(self.config["port_scan_min_ports"]):
@@ -1437,6 +1546,19 @@ class SimBridge:
         if chosen and self._devices.get(chosen["id"], {}).get("status") == "normal":
             self._devices[chosen["id"]]["status"] = "predicted"
 
+        # Per-incident statistical & ATT&CK properties (shared features.py codepath)
+        props = extract_incident_properties(
+            src_evs_list or win_evs,
+            known_sources=self._known_sources,
+            detected_patterns=distinct_sigs,
+        )
+        props["iforest_anomaly"] = ml_info["iforest_anomaly"]
+        props["xgb_predicted_class"] = ml_info["xgb_predicted_class"]
+        props["xgb_attack_probability"] = ml_info["xgb_attack_probability"]
+        props["xgb_class_probs"] = ml_info["xgb_class_probs"]
+        self._latest_incident_properties = dict(props)
+        self._known_sources.add(src)
+
         alert = {
             "ts": now_wall,
             "pattern": pattern,
@@ -1452,15 +1574,71 @@ class SimBridge:
             "tactic_id": eff_meta["tactic_id"],
             "mapping_status": eff_meta["mapping_status"],
             "stages": distinct_sigs,
+            "iforest_anomaly": ml_info["iforest_anomaly"],
+            "xgb_predicted_class": ml_info["xgb_predicted_class"],
+            "xgb_attack_probability": ml_info["xgb_attack_probability"],
+            "severity_score": props["severity_score"],
+            "severity_level": props["severity_level"],
         }
         self._alerts.append(alert)
         if len(self._alerts) > 100:
             self._alerts = self._alerts[-100:]
 
+        # Update or initialize per-source Campaign Tracker object (supports concurrent campaigns)
+        existing_camp = self._campaigns.get(src)
+        if existing_camp is None or existing_camp.get("status") == "closed":
+            camp: dict[str, Any] = {
+                "campaign_id": f"camp-{int(now_wall * 1000)}-{src.replace('.', '-')}",
+                "src_ip": src,
+                "status": "active",
+                "created_ts": now_wall,
+                "updated_ts": now_wall,
+                "compromised_set": [dst],
+                "current_focus_node": dst,
+                "per_node_stage_history": {},
+                "timeline": [],
+                "attacker_profile": dict(props),
+                "provenance": "lab_generated",
+            }
+        else:
+            camp = existing_camp
+            camp["status"] = "active"
+            camp["updated_ts"] = now_wall
+            if dst not in camp["compromised_set"]:
+                camp["compromised_set"].append(dst)
+            camp["current_focus_node"] = dst
+            camp["attacker_profile"] = dict(props)
+
+        node_hist = camp["per_node_stage_history"].setdefault(dst, [])
+        node_hist.append({
+            "ts": now_wall,
+            "stage": props["stage"],
+            "pattern": pattern,
+            "effective_pattern": effective_pattern,
+            "technique_id": eff_meta["technique_id"],
+            "tactic_id": eff_meta["tactic_id"],
+            "distinct_ports": len(ports),
+            "flows": flows,
+        })
+        if len(node_hist) > 25:
+            camp["per_node_stage_history"][dst] = node_hist[-25:]
+        camp["timeline"].append({
+            "ts": now_wall,
+            "event": effective_pattern,
+            "node_id": dst,
+            "detail": f"{effective_pattern} on {dst} ({len(ports)} ports, {flows} flows)",
+        })
+        if len(camp["timeline"]) > 100:
+            camp["timeline"] = camp["timeline"][-100:]
+        self._campaigns[src] = camp
+        self._persist_campaign(camp)
+
         inc_id = f"inc-{int(now_wall * 1000)}"
         incident = {
             "id": inc_id,
             **alert,
+            "campaign_id": camp["campaign_id"],
+            "properties": props,
             "lifecycle": "forecast_ready" if chosen else "open",
             "first_event_ts": first_wall,
             "alert_ts": now_wall,
@@ -1493,6 +1671,8 @@ class SimBridge:
         )
         self._emit_locked("sim_node_state", {"device_id": dst, "state": self._devices[dst]["status"], "online": True})
         self._emit_locked("sim_alert", {"incident": self._public_incident_locked(incident), "alert": alert})
+        self._emit_locked("incident_properties", {"incident_id": inc_id, "src_ip": src, "dst_id": dst, "properties": props})
+        self._emit_locked("campaign_update", {"campaign": dict(camp)})
 
         if chosen:
             self._append_audit_locked(
@@ -1720,6 +1900,13 @@ class SimBridge:
             "reachability_warnings": reach_warnings,
             "provenance": "lab_generated",
             "source_label": "Source: synthetic lab telemetry",
+            "campaigns": [dict(c) for c in self._campaigns.values()],
+            "incident_properties": dict(self._latest_incident_properties) if self._latest_incident_properties else None,
+            "ml_detector": {
+                "loaded": self._window_detector is not None,
+                "scorer_mode": "xgboost+iforest" if (self._window_detector and self._window_detector.xgb_clf is not None) else "portable_surrogate",
+                "latest_scores": {f"{k[0]}->{k[1]}": v for k, v in list(self._ml_window_scores.items())[-10:]},
+            },
         }
 
     def get_lab_roster(self) -> list[dict[str, Any]]:

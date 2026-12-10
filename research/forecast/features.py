@@ -459,3 +459,259 @@ def extract_candidate_features(
         raise ValueError(f"Unknown feature_mode: {feature_mode!r}")
 
     return mat
+
+
+# ── Stage S5: Per-Incident / Window Property Extraction ─────────────────────
+
+SERVICE_CLASS_PORTS: dict[str, set[int]] = {
+    "web": {80, 443, 8000, 8008, 8080, 8443, 8888},
+    "database": {1433, 1521, 3306, 5432, 6379, 9200, 27017},
+    "remote_admin": {22, 23, 3389, 5900, 5985, 5986},
+    "file_sharing": {20, 21, 135, 139, 445, 2049},
+}
+
+SERVICE_SUGGESTED_MAPPING: dict[str, dict[str, str]] = {
+    "port_scan": {
+        "stage": "Discovery",
+        "tactic_id": "TA0007",
+        "technique_id": "T1046",
+        "mapping_status": "suggested mapping (offline unverified)",
+    },
+    "high_rate_burst": {
+        "stage": "Impact",
+        "tactic_id": "TA0040",
+        "technique_id": "T1499",
+        "mapping_status": "suggested mapping (offline unverified)",
+    },
+    "lateral_probe": {
+        "stage": "Lateral Movement",
+        "tactic_id": "TA0008",
+        "technique_id": "T1021",
+        "mapping_status": "suggested mapping (offline unverified)",
+    },
+    "multi_stage": {
+        "stage": "Multi-Stage (Discovery -> Lateral / Impact)",
+        "tactic_id": "TA0007 -> TA0008 / TA0040",
+        "technique_id": "T1046 -> T1021 / T1499",
+        "mapping_status": "suggested mapping (offline unverified)",
+    },
+    "normal_or_low": {
+        "stage": "Reconnaissance / Baseline",
+        "tactic_id": "TA0043",
+        "technique_id": "T1595",
+        "mapping_status": "suggested mapping (offline unverified)",
+    },
+}
+
+
+def _average_ranks(values: list[float]) -> np.ndarray:
+    """Compute 1-based average ranks for Spearman correlation without scipy dependency."""
+    n = len(values)
+    indexed = sorted(enumerate(values), key=lambda x: x[1])
+    ranks = np.zeros(n, dtype=np.float64)
+    i = 0
+    while i < n:
+        j = i
+        while j + 1 < n and indexed[j + 1][1] == indexed[i][1]:
+            j += 1
+        avg_r = 0.5 * (i + j) + 1.0
+        for k in range(i, j + 1):
+            ranks[indexed[k][0]] = avg_r
+        i = j + 1
+    return ranks
+
+
+def _spearman_port_sequentiality(ports: list[int]) -> float:
+    """Spearman rank correlation rho between packet index and dst_port in [-1.0, 1.0]."""
+    n = len(ports)
+    if n < 2:
+        return 0.0
+    if len(set(ports)) <= 1:
+        return 0.0
+    x = np.arange(1, n + 1, dtype=np.float64)
+    y = _average_ranks([float(p) for p in ports])
+    xm = x - np.mean(x)
+    ym = y - np.mean(y)
+    denom = float(math.sqrt(float(np.sum(xm * xm) * np.sum(ym * ym))))
+    if denom <= 1e-12:
+        return 0.0
+    rho = float(np.sum(xm * ym)) / denom
+    return round(max(-1.0, min(1.0, rho)), 4)
+
+
+def extract_incident_properties(
+    events: list[dict[str, Any]],
+    *,
+    known_sources: set[str] | None = None,
+    detected_patterns: list[str] | None = None,
+) -> dict[str, Any]:
+    """
+    Extract rich statistical, structural, and ATT&CK-mapped incident properties from
+    observable event records ONLY (never reads scenario names or campaign hints).
+    """
+    if not events:
+        return {
+            "duration_s": 0.0,
+            "record_count": 0,
+            "total_flows": 0,
+            "distinct_ports": 0,
+            "distinct_destinations": 0,
+            "fan_out": 0,
+            "port_entropy": 0.0,
+            "sequentiality": 0.0,
+            "inter_arrival_mean_s": 0.0,
+            "inter_arrival_var_s": 0.0,
+            "burstiness": 0.0,
+            "rate_rps": 0.0,
+            "failed_conn_ratio": 0.0,
+            "targeted_service_classes": [],
+            "targeted_service_counts": {k: 0 for k in SERVICE_CLASS_PORTS},
+            "source_novelty": 1.0,
+            "tempo_class": "slow",
+            "stealth_score": 1.0,
+            "stage": SERVICE_SUGGESTED_MAPPING["normal_or_low"]["stage"],
+            "attack_mapping": dict(SERVICE_SUGGESTED_MAPPING["normal_or_low"]),
+            "severity_score": 0.0,
+            "severity_level": "low",
+            "contributing_factors": [],
+        }
+
+    ordered = sorted(events, key=lambda e: _event_ts(e))
+    timestamps = [_event_ts(e) for e in ordered]
+    duration_s = round(max(0.0, timestamps[-1] - timestamps[0]), 4)
+    record_count = len(ordered)
+
+    ports: list[int] = []
+    dests: set[str] = set()
+    sources: set[str] = set()
+    flows_total = 0
+    fail_sum = 0.0
+    internal_cnt = 0
+    service_counts: dict[str, int] = {k: 0 for k in SERVICE_CLASS_PORTS}
+    port_hist: dict[int, int] = {}
+
+    for ev in ordered:
+        p = int(ev.get("dst_port", 0) or 0)
+        ports.append(p)
+        port_hist[p] = port_hist.get(p, 0) + 1
+        dst = str(ev.get("dst_id") or "")
+        if dst:
+            dests.add(dst)
+        src = str(ev.get("src_ip") or "")
+        if src:
+            sources.add(src)
+        flows_total += max(1, int(ev.get("flows", 1) or 1))
+        fail_sum += _tcp_failed_fraction(ev)
+        if str(ev.get("origin") or "external").lower() == "internal":
+            internal_cnt += 1
+        for cls_name, port_set in SERVICE_CLASS_PORTS.items():
+            if p in port_set:
+                service_counts[cls_name] += 1
+
+    distinct_ports = len(port_hist)
+    distinct_destinations = len(dests)
+
+    # Shannon entropy over targeted port frequency distribution
+    entropy = 0.0
+    if record_count > 0:
+        for cnt in port_hist.values():
+            prob = cnt / float(record_count)
+            if prob > 0.0:
+                entropy -= prob * math.log2(prob)
+    port_entropy = round(entropy, 4)
+    sequentiality = _spearman_port_sequentiality(ports)
+
+    # Inter-arrival statistics & burstiness index (sigma - mu) / (sigma + mu)
+    if len(timestamps) >= 2:
+        gaps = np.diff(np.array(timestamps, dtype=np.float64))
+        ia_mean = float(np.mean(gaps))
+        ia_var = float(np.var(gaps))
+        ia_std = math.sqrt(max(0.0, ia_var))
+        burstiness = (ia_std - ia_mean) / (ia_std + ia_mean) if (ia_std + ia_mean) > 1e-12 else 0.0
+    else:
+        ia_mean = 0.0
+        ia_var = 0.0
+        burstiness = 0.0
+
+    effective_span = max(1.0, duration_s)
+    rate_rps = round(float(record_count) / effective_span, 4)
+    failed_ratio = round(fail_sum / float(record_count), 4)
+    targeted_classes = sorted([k for k, v in service_counts.items() if v > 0])
+
+    if known_sources is None:
+        source_novelty = 1.0
+    else:
+        unseen = sum(1 for s in sources if s not in known_sources)
+        source_novelty = round(unseen / float(max(1, len(sources))), 4)
+
+    if rate_rps >= 1.5 or (ia_mean > 0.0 and ia_mean <= 0.65) or flows_total >= 40:
+        tempo_class = "aggressive"
+    elif rate_rps >= 0.4 or (0.0 < ia_mean <= 2.5):
+        tempo_class = "normal"
+    else:
+        tempo_class = "slow"
+
+    # Stealth score: inverse of noise/volume indicators (higher = lower footprint per time)
+    volume_noise = min(1.0, (flows_total / 80.0) * 0.4 + (distinct_ports / 20.0) * 0.35 + (rate_rps / 3.0) * 0.25)
+    stealth_score = round(max(0.05, min(0.99, 1.0 - volume_noise)), 4)
+
+    pats = set(detected_patterns or [])
+    if len(pats) >= 2 or "MULTI_STAGE_SEQUENCE" in pats:
+        map_key = "multi_stage"
+    elif "HIGH_RATE_BURST" in pats or (flows_total >= 30 and distinct_ports <= 2):
+        map_key = "high_rate_burst"
+    elif "PORT_SCAN_PATTERN" in pats or distinct_ports >= 8:
+        map_key = "port_scan"
+    elif internal_cnt > 0 or distinct_destinations >= 2:
+        map_key = "lateral_probe"
+    else:
+        map_key = "normal_or_low"
+    mapping = dict(SERVICE_SUGGESTED_MAPPING[map_key])
+
+    # Severity breakdown with transparent contributing weights
+    c_ports = min(0.30, 0.30 * (distinct_ports / 16.0))
+    c_flows = min(0.30, 0.30 * (flows_total / 80.0))
+    c_fan = min(0.20, 0.20 * (max(0, distinct_destinations - 1) / 3.0 + (0.08 if internal_cnt > 0 else 0.0)))
+    c_fail = min(0.20, 0.20 * failed_ratio)
+    severity = round(min(1.0, c_ports + c_flows + c_fan + c_fail), 4)
+    if severity >= 0.75:
+        sev_lbl = "critical"
+    elif severity >= 0.50:
+        sev_lbl = "high"
+    elif severity >= 0.25:
+        sev_lbl = "medium"
+    else:
+        sev_lbl = "low"
+
+    factors = [
+        {"factor": "Port breadth & discovery spread", "contribution": round(c_ports, 4)},
+        {"factor": "Flow volume & burst intensity", "contribution": round(c_flows, 4)},
+        {"factor": "Destination fan-out & internal pivot", "contribution": round(c_fan, 4)},
+        {"factor": "Failed / RST probe ratio", "contribution": round(c_fail, 4)},
+    ]
+
+    return {
+        "duration_s": duration_s,
+        "record_count": record_count,
+        "total_flows": flows_total,
+        "distinct_ports": distinct_ports,
+        "distinct_destinations": distinct_destinations,
+        "fan_out": distinct_destinations,
+        "port_entropy": port_entropy,
+        "sequentiality": sequentiality,
+        "inter_arrival_mean_s": round(ia_mean, 4),
+        "inter_arrival_var_s": round(ia_var, 4),
+        "burstiness": round(burstiness, 4),
+        "rate_rps": rate_rps,
+        "failed_conn_ratio": failed_ratio,
+        "targeted_service_classes": targeted_classes,
+        "targeted_service_counts": service_counts,
+        "source_novelty": source_novelty,
+        "tempo_class": tempo_class,
+        "stealth_score": stealth_score,
+        "stage": mapping["stage"],
+        "attack_mapping": mapping,
+        "severity_score": severity,
+        "severity_level": sev_lbl,
+        "contributing_factors": factors,
+    }

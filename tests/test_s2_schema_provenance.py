@@ -285,7 +285,7 @@ def test_sqlite_migrations_idempotent(tmp_path: Path) -> None:
     try:
         with sqlite3.connect(str(db_path)) as conn:
             versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
-            assert versions == [1, 2]
+            assert versions == [1, 2, 3]
             audit_cols = {r[1] for r in conn.execute("PRAGMA table_info(audit_log)").fetchall()}
             assert {"ts", "actor", "action", "target", "result", "detail", "provenance"}.issubset(audit_cols)
     finally:
