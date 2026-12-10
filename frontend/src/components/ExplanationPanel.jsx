@@ -49,14 +49,17 @@ export default function ExplanationPanel({ explanation, selectedDevice }) {
           <span className="cyber-card__title-icon">◐</span>
           {explanation?.explanation_type === 'rule_based' ? 'Rule-Based Factor Breakdown' : 'SHAP Explanation'}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span className="cyber-card__badge" style={{
             background: explanation?.explanation_type === 'rule_based' ? 'rgba(255, 176, 32, 0.16)' : 'rgba(124, 58, 237, 0.15)',
             color: explanation?.explanation_type === 'rule_based' ? '#ffd479' : 'var(--accent-pink)',
             border: `1px solid ${explanation?.explanation_type === 'rule_based' ? 'rgba(255, 176, 32, 0.4)' : 'rgba(124, 58, 237, 0.3)'}`,
             fontSize: '0.62rem',
           }}>
-            {explanation?.explanation_type === 'rule_based' ? 'rule-based' : '⚡ Live Tree SHAP'}
+            {explanation?.explanation_type === 'rule_based' ? 'rule-based' : 'SHAP (TreeExplainer)'}
+          </span>
+          <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>
+            estimate, not a guarantee
           </span>
           <span className="font-mono" style={{
             fontSize: '0.72rem',

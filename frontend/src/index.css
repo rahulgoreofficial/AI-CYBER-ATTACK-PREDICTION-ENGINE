@@ -25,10 +25,10 @@
   --accent-pink-soft: rgba(236, 72, 153, 0.15);
   --accent-fuchsia: #d946ef;
 
-  /* Text */
+  /* Text (>= 4.5:1 WCAG AA contrast on dark #0a0a0f / #101018 cards) */
   --text-primary: #e4e4e7;
-  --text-secondary: #a1a1aa;
-  --text-muted: #71717a;
+  --text-secondary: #b4b4c6;
+  --text-muted: #8d8dab;
   --text-bright: #ffffff;
 
   /* Risk Levels */
@@ -1542,4 +1542,41 @@ a:hover {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
   }
+}
+
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible {
+  outline: 2px solid #c084fc;
+  outline-offset: 2px;
+}
+
+.sim-mini-box {
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: rgba(11, 11, 20, 0.72);
+  border: 1px solid var(--border-subtle);
+}
+.sim-mini-box__label {
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.sim-mini-box__val {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  margin-top: 2px;
+}
+.sim-chart-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: rgba(11, 11, 20, 0.68);
+  border: 1px solid var(--border-subtle);
+}
+.tr--recently-changed {
+  box-shadow: inset 0 0 0 1px rgba(46, 204, 113, 0.55);
+  background: rgba(46, 204, 113, 0.08) !important;
 }

@@ -7,11 +7,13 @@ import { useState, useMemo, useRef, useEffect } from 'react';
 export default function PredictionPanel({ predictions, selectedDevice, onDeviceSelect, isSimMode = false }) {
   const prevScoresRef = useRef({});
   const [deltas, setDeltas] = useState({});
+  const [changedIds, setChangedIds] = useState({});
 
   const list = useMemo(() => predictions?.predictions || [], [predictions]);
 
   useEffect(() => {
     const nextDeltas = {};
+    const nextChanged = {};
     let changed = false;
     for (const p of list) {
       const prev = prevScoresRef.current[p.device_id];
@@ -20,16 +22,29 @@ export default function PredictionPanel({ predictions, selectedDevice, onDeviceS
         const diff = curr - prev;
         if (Math.abs(diff) > 0.005) {
           nextDeltas[p.device_id] = diff;
+          nextChanged[p.device_id] = true;
           changed = true;
         }
       }
       prevScoresRef.current[p.device_id] = curr;
     }
     if (!changed) return undefined;
+    const changedKeys = Object.keys(nextChanged);
     const t = setTimeout(() => {
       setDeltas((prev) => ({ ...prev, ...nextDeltas }));
+      setChangedIds((prev) => ({ ...prev, ...nextChanged }));
     }, 0);
-    return () => clearTimeout(t);
+    const clearT = setTimeout(() => {
+      setChangedIds((prev) => {
+        const next = { ...prev };
+        for (const k of changedKeys) delete next[k];
+        return next;
+      });
+    }, 3000);
+    return () => {
+      clearTimeout(t);
+      clearTimeout(clearT);
+    };
   }, [list]);
 
   if (!predictions || !list.length) {
@@ -61,7 +76,7 @@ export default function PredictionPanel({ predictions, selectedDevice, onDeviceS
           </div>
           {isSimMode && (
             <div style={{ fontSize: '0.62rem', color: 'var(--sim-amber)', marginTop: '2px' }}>
-              Source: synthetic lab telemetry (forecast, not a guarantee)
+              Estimate, not a guarantee · Source: synthetic lab telemetry
             </div>
           )}
         </div>
@@ -88,7 +103,7 @@ export default function PredictionPanel({ predictions, selectedDevice, onDeviceS
             <button
               type="button"
               key={pred.device_id}
-              className={`prediction-item animate-fade-in ${isSelected ? 'prediction-item--selected' : ''}`}
+              className={`prediction-item animate-fade-in ${isSelected ? 'prediction-item--selected' : ''} ${changedIds[pred.device_id] ? 'tr--recently-changed' : ''}`}
               style={{ animationDelay: `${(pred.rank - 1) * 40}ms`, width: '100%', textAlign: 'left' }}
               onClick={() => onDeviceSelect?.({
                 id: pred.device_id,

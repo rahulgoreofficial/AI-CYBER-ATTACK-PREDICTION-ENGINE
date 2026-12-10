@@ -1,5 +1,7 @@
 import { useState, useMemo, useEffect } from 'react';
 import SimIncidentTimeline from './SimIncidentTimeline';
+import CampaignPanel from './CampaignPanel';
+import AttackPropertiesPanel from './AttackPropertiesPanel';
 import {
   BarChart,
   Bar,
@@ -646,26 +648,81 @@ export default function LiveIncidentPage({ simState, refreshSimState, lastSynced
             </div>
           )}
 
-          {/* Live Evaluation Ledger Summary */}
+          {/* Live Evaluation Ledger Summary + Per-Hop History */}
           {simState?.eval_summary && (
-            <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(11, 11, 20, 0.72)', border: '1px solid var(--border-subtle)' }}>
+            <div style={{ padding: '10px 12px', borderRadius: '8px', background: 'rgba(11, 11, 20, 0.72)', border: '1px solid var(--border-subtle)' }} data-testid="evaluation-panel">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', flexWrap: 'wrap', gap: '6px' }}>
                 <span style={{ fontSize: '0.68rem', textTransform: 'uppercase', letterSpacing: '0.08em', color: 'var(--text-muted)' }}>
                   Live Evaluation Ledger
                 </span>
-                <span className="sim-chip font-mono" style={{ fontSize: '0.65rem' }}>
-                  {simState.eval_summary.label || 'demo statistics (small n)'}
-                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span className="sim-chip font-mono" style={{ fontSize: '0.65rem' }}>
+                    {simState.eval_summary.label || 'demo statistics (small n)'}
+                  </span>
+                  <button
+                    type="button"
+                    className="cyber-btn cyber-btn--ghost cyber-btn--sm"
+                    style={{ fontSize: '0.64rem', padding: '2px 7px' }}
+                    onClick={() => {
+                      const payload = JSON.stringify({ provenance: 'lab_generated', ...simState.eval_summary }, null, 2);
+                      const blob = new Blob([payload], { type: 'application/json' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'sim_eval_summary.json';
+                      document.body.appendChild(a);
+                      a.click();
+                      document.body.removeChild(a);
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    ⬇ Export Eval JSON
+                  </button>
+                </div>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', fontSize: '0.74rem' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '8px', fontSize: '0.74rem', marginBottom: '8px' }}>
                 <div>Hops: <span className="font-mono">{simState.eval_summary.evaluated_hops ?? 0}/{simState.eval_summary.total_hops ?? 0}</span></div>
                 <div>Hit@1: <span className="font-mono">{simState.eval_summary.hit_at_1_rate != null ? `${(simState.eval_summary.hit_at_1_rate * 100).toFixed(1)}%` : '—'}</span></div>
                 <div>Hit@3: <span className="font-mono">{simState.eval_summary.hit_at_3_rate != null ? `${(simState.eval_summary.hit_at_3_rate * 100).toFixed(1)}%` : '—'}</span></div>
                 <div>Mean Lead: <span className="font-mono">{simState.eval_summary.mean_lead_time_s != null ? `${simState.eval_summary.mean_lead_time_s}s` : '—'}</span></div>
               </div>
+              {Array.isArray(simState.eval_summary.entries) && simState.eval_summary.entries.length > 0 && (
+                <div style={{ maxHeight: '130px', overflowY: 'auto', borderTop: '1px solid var(--border-subtle)', paddingTop: '6px' }}>
+                  <table className="risk-table">
+                    <thead>
+                      <tr>
+                        <th>Hop</th>
+                        <th>Result</th>
+                        <th>Rank</th>
+                        <th>Lead</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {simState.eval_summary.entries.slice(-8).reverse().map((e, i) => (
+                        <tr key={`${e.ts}-${i}`}>
+                          <td className="font-mono" style={{ fontSize: '0.68rem' }}>{e.from} → {e.to}</td>
+                          <td>
+                            <span className={`sim-badge sim-badge--${e.hit_at_3 ? 'normal' : 'under_attack'}`} style={{ fontSize: '0.6rem' }}>
+                              {e.hit_at_1 ? 'HIT@1' : e.hit_at_3 ? 'HIT@3' : e.evaluated ? 'MISS' : 'UNSCORED'}
+                            </span>
+                          </td>
+                          <td className="font-mono" style={{ fontSize: '0.68rem' }}>{e.rank ?? '—'}</td>
+                          <td className="font-mono" style={{ fontSize: '0.68rem' }}>{e.lead_time_s != null ? `${Number(e.lead_time_s).toFixed(2)}s` : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           )}
         </div>
+      </div>
+
+      {/* Multi-Hop Campaign Tracker & Behavioral Attack Properties */}
+      <div className="sim-live-grid">
+        <CampaignPanel simState={simState} />
+        <AttackPropertiesPanel simState={simState} />
       </div>
 
       {/* Audit Trail + Incident History */}

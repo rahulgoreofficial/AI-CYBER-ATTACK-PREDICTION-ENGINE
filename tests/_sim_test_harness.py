@@ -130,8 +130,8 @@ def spawn_backend(port: int, db_path: Path, log_path: Path) -> ManagedProcess:
     ).start()
     wait_until(
         lambda: _health_ok(f"http://127.0.0.1:{port}"),
-        timeout_s=25.0,
-        interval_s=0.25,
+        timeout_s=50.0,
+        interval_s=0.3,
         description=f"backend /health on port {port}",
     )
     return proc

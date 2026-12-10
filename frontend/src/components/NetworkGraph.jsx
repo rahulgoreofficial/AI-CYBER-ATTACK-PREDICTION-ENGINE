@@ -32,6 +32,7 @@ export default function NetworkGraph({
   onDeviceSelect,
   attackPath,
   sourceNode = null,
+  campaigns = null,
 }) {
   const containerRef = useRef(null);
   const cyRef = useRef(null);
@@ -153,6 +154,21 @@ export default function NetworkGraph({
       });
     }
 
+    // Add lateral edges between consecutive compromised nodes across active/recent campaigns
+    const campList = Array.isArray(campaigns)
+      ? campaigns
+      : (campaigns && typeof campaigns === 'object' ? Object.values(campaigns) : []);
+    for (const camp of campList) {
+      const chain = Array.isArray(camp?.compromised_set) ? camp.compromised_set : [];
+      for (let i = 0; i < chain.length - 1; i++) {
+        allEdges.push({
+          source: chain[i],
+          target: chain[i + 1],
+          connection_type: 'lateral_hop',
+        });
+      }
+    }
+
     const elements = [];
     const seenNodeIds = new Set();
     for (const node of allNodes) {
@@ -221,16 +237,18 @@ export default function NetworkGraph({
         },
         classes: edge.connection_type === 'active_telemetry'
           ? 'telemetry-edge'
-          : edge.connection_type === 'blocked_telemetry'
-            ? 'blocked-edge'
-            : '',
+          : edge.connection_type === 'lateral_hop'
+            ? 'lateral-edge'
+            : edge.connection_type === 'blocked_telemetry'
+              ? 'blocked-edge'
+              : '',
       });
     }
 
     const nodeKey = [...seenNodeIds].sort().join(',');
     const edgeKey = validEdges.map((e) => `${e.source}->${e.target}`).sort().join(',');
     return { elements, structKey: `${nodeKey}|${edgeKey}` };
-  }, [networkData, sourceNode, getVisualForNode]);
+  }, [networkData, sourceNode, campaigns, getVisualForNode]);
 
   // Initialize or update Cytoscape cleanly without relayout flicker
   useEffect(() => {
@@ -344,6 +362,15 @@ export default function NetworkGraph({
           },
         },
         {
+          selector: 'edge.lateral-edge',
+          style: {
+            'line-opacity': 0.92,
+            'line-dash-pattern': [8, 5],
+            'arrow-scale': 1.0,
+            'z-index': 990,
+          },
+        },
+        {
           selector: 'edge.blocked-edge',
           style: {
             'line-opacity': 0.95,
@@ -411,6 +438,35 @@ export default function NetworkGraph({
 
     cyRef.current = cy;
   }, [networkData, buildElements, onDeviceSelect]);
+
+  // Animate dashed telemetry & lateral-hop edges smoothly (respects prefers-reduced-motion)
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return undefined;
+    }
+    let rafId = 0;
+    let offset = 0;
+    let lastTick = 0;
+    const step = (now) => {
+      if (now - lastTick >= 55) {
+        lastTick = now;
+        offset = (offset - 2) % 26;
+        const cy = cyRef.current;
+        if (cy) {
+          const moving = cy.edges('.lateral-edge, .telemetry-edge');
+          if (moving.length > 0) {
+            moving.style('line-dash-offset', offset);
+          }
+        }
+      }
+      rafId = window.requestAnimationFrame(step);
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
 
   // Cleanup Cytoscape cleanly on unmount
   useEffect(() => {
@@ -488,6 +544,7 @@ function getEdgeStyle(connectionType) {
     ethernet:          { edgeWidth: 1.5, edgeColor: '#6366f1', lineStyle: 'solid', arrowShape: 'none', edgeLabel: '' },
     wifi:              { edgeWidth: 1,   edgeColor: '#a855f7', lineStyle: 'dashed', arrowShape: 'none', edgeLabel: '' },
     active_telemetry:  { edgeWidth: 2.5, edgeColor: '#ff4d5a', lineStyle: 'dashed', arrowShape: 'triangle', edgeLabel: 'TELEMETRY' },
+    lateral_hop:       { edgeWidth: 3.0, edgeColor: '#ffb020', lineStyle: 'dashed', arrowShape: 'triangle', edgeLabel: 'LATERAL' },
     blocked_telemetry: { edgeWidth: 2.8, edgeColor: '#6c8cff', lineStyle: 'dotted', arrowShape: 'tee', edgeLabel: 'SHIELD BARRIER' },
   };
   return styles[connectionType] || styles.ethernet;

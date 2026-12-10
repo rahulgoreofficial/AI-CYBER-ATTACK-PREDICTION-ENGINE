@@ -13,11 +13,14 @@ from __future__ import annotations
 import logging
 import re
 import socket
+import threading
 from typing import Any, Optional
 
 from backend.app.services.scanner import get_scanner
 
 logger = logging.getLogger("backend.lan_service")
+_bg_scan_lock = threading.Lock()
+_bg_scan_thread: Optional[threading.Thread] = None
 
 
 def get_host_network_info() -> dict[str, Any]:
@@ -54,14 +57,22 @@ def get_host_network_info() -> dict[str, Any]:
 def get_connected_lan_devices() -> list[dict[str, Any]]:
     """
     Get all currently discovered devices from the background scanner registry.
-    If the scanner hasn't run yet, trigger a synchronous initial scan.
+    Triggers a non-blocking background initial scan if registry is still empty.
     """
+    global _bg_scan_thread
     scanner = get_scanner()
 
-    # If no devices discovered yet, run an initial scan
+    # Never freeze FastAPI's asyncio event loop synchronously with a 254-IP ARP sweep
     if not scanner.registry:
-        logger.info("No devices in registry, triggering initial scan...")
-        scanner.scan_once()
+        with _bg_scan_lock:
+            if not scanner._running and (_bg_scan_thread is None or not _bg_scan_thread.is_alive()):
+                logger.info("No devices in registry, triggering background initial scan...")
+                _bg_scan_thread = threading.Thread(
+                    target=scanner.scan_once,
+                    name="lan-initial-scan",
+                    daemon=True,
+                )
+                _bg_scan_thread.start()
 
     return scanner.get_all_devices()
 

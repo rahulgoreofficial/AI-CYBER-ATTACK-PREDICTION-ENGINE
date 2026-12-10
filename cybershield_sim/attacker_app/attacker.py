@@ -1773,6 +1773,50 @@ class AttackerRuntime:
                             self._telemetry = self._telemetry[-32:]
                         self._version += 1
 
+                    # Send hit ONLY to currently active hop endpoint first so Endpoint UI syncs in <50ms
+                    if not self._respect_rate_cap(self._hit_times):
+                        break
+                    hit_payload = {
+                        "attacker": hop_src_ip,
+                        "scenario": f"campaign:{req.route_policy}",
+                        "progress": step["progress_text"],
+                        "phase": step["stage"],
+                        "detail": step["detail"],
+                    }
+                    try:
+                        r_hit = self._session.post(f"{cur_url}/sim/hit", json=hit_payload, timeout=HTTP_TIMEOUT)
+                        consec_hit_errs = 0
+                        telem_row["hit_status"] = r_hit.status_code
+                        with self._lock:
+                            if r_hit.status_code == 200:
+                                self._hits_accepted += 1
+                                self._append_log_locked("ok" if step["step_idx"] == 0 else "info", f"[{step['stage']}] {cur_id}:{port_val} (origin={hop_origin})")
+                            elif r_hit.status_code == 503:
+                                self._hits_blocked += 1
+                                self._target_isolated = True
+                                self._append_log_locked("bad", f"[blocked] {cur_id}:{port_val} -> refused (isolated)")
+                            else:
+                                self._append_log_locked("warn", f"[!] {cur_id} returned HTTP {r_hit.status_code}")
+                    except requests.RequestException as exc:
+                        consec_hit_errs += 1
+                        telem_row["hit_status"] = "conn_err"
+                        still_up = False
+                        try:
+                            self.probe_victim(cur_url)
+                            still_up = True
+                        except HTTPException:
+                            still_up = False
+                        if not still_up or consec_hit_errs >= 2:
+                            hop_aborted_offline = True
+                            with self._lock:
+                                self._campaign["planned_route"][hop_idx]["status"] = "offline"
+                                self._campaign["skipped_hops"] = int(self._campaign["skipped_hops"]) + 1
+                                self._append_log_locked("bad", f"[offline] Endpoint {cur_id} went offline mid-hop ({exc.__class__.__name__})")
+                            break
+
+                    if self._stop_event.is_set() or self._shutdown_event.is_set():
+                        break
+
                     # Never send planned_route / campaign_hint / route_policy to Engine!
                     t_ing = time.monotonic()
                     try:
@@ -1810,51 +1854,6 @@ class AttackerRuntime:
                             telem_row["status"] = code_tok
                             telem_row["reason"] = reason_lbl
                             self._append_log_locked("warn", f"[!] Engine unreachable ({reason_lbl}), continuing")
-
-                    if self._stop_event.is_set() or self._shutdown_event.is_set():
-                        break
-
-                    # Send hit ONLY to currently active hop endpoint
-                    if not self._respect_rate_cap(self._hit_times):
-                        break
-                    hit_payload = {
-                        "attacker": hop_src_ip,
-                        "scenario": f"campaign:{req.route_policy}",
-                        "progress": step["progress_text"],
-                        "phase": step["stage"],
-                        "detail": step["detail"],
-                    }
-                    try:
-                        r_hit = self._session.post(f"{cur_url}/sim/hit", json=hit_payload, timeout=HTTP_TIMEOUT)
-                        consec_hit_errs = 0
-                        telem_row["hit_status"] = r_hit.status_code
-                        with self._lock:
-                            if r_hit.status_code == 200:
-                                self._hits_accepted += 1
-                                self._append_log_locked("ok" if step["step_idx"] == 0 else "info", f"[{step['stage']}] {cur_id}:{port_val} (origin={hop_origin})")
-                            elif r_hit.status_code == 503:
-                                self._hits_blocked += 1
-                                self._target_isolated = True
-                                self._append_log_locked("bad", f"[blocked] {cur_id}:{port_val} -> refused (isolated)")
-                            else:
-                                self._append_log_locked("warn", f"[!] {cur_id} returned HTTP {r_hit.status_code}")
-                    except requests.RequestException as exc:
-                        consec_hit_errs += 1
-                        telem_row["hit_status"] = "conn_err"
-                        # Check immediately if target died mid-hop
-                        still_up = False
-                        try:
-                            self.probe_victim(cur_url)
-                            still_up = True
-                        except HTTPException:
-                            still_up = False
-                        if not still_up or consec_hit_errs >= 2:
-                            hop_aborted_offline = True
-                            with self._lock:
-                                self._campaign["planned_route"][hop_idx]["status"] = "offline"
-                                self._campaign["skipped_hops"] = int(self._campaign["skipped_hops"]) + 1
-                                self._append_log_locked("bad", f"[offline] Endpoint {cur_id} went offline mid-hop ({exc.__class__.__name__})")
-                            break
 
                     with self._lock:
                         sdone = int(step["step_idx"]) + 1

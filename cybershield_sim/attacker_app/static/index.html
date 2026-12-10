@@ -1292,6 +1292,7 @@
         selectedSpeed: "normal",
         execMode: "single",
         selectedPoolUrls: new Set(),
+        userCustomizedPool: false,
         soundOn: false,
         audioCtx: null,
         latest: null,
@@ -1626,11 +1627,9 @@
         }
         const selectedUrl = (dom.victimUrlInput.value || "").trim().replace(/\/+$/, "");
         const selectableItems = list.filter((it) => it.online !== false && it.reachable_from_generator);
-        // Default pool includes all currently selectable endpoints unless user customized
-        for (const it of selectableItems) {
-          if (it.url && uiState.selectedPoolUrls.size === 0) {
-            uiState.selectedPoolUrls.add(it.url);
-          }
+        // Keep pool synced with all currently selectable endpoints unless operator manually customized
+        if (!uiState.userCustomizedPool) {
+          uiState.selectedPoolUrls = new Set(selectableItems.map((it) => it.url).filter(Boolean));
         }
         if (dom.campPoolCount) {
           dom.campPoolCount.textContent = `${selectableItems.filter((it) => uiState.selectedPoolUrls.has(it.url) || uiState.selectedPoolUrls.size === 0).length} selectable`;
@@ -1685,7 +1684,8 @@
             card.addEventListener("click", () => {
               dom.victimUrlInput.value = item.url || "";
               safeSetLS("cybershield_victim_url", dom.victimUrlInput.value.trim());
-              if (item.url) {
+              if (uiState.execMode === "campaign" && item.url) {
+                uiState.userCustomizedPool = true;
                 if (uiState.selectedPoolUrls.has(item.url) && uiState.selectedPoolUrls.size > 1) {
                   uiState.selectedPoolUrls.delete(item.url);
                 } else {
@@ -2161,8 +2161,10 @@
       }
 
       async function handleLaunchCampaign() {
-        const engineUrl = dom.engineUrlInput.value.trim();
-        safeSetLS("cybershield_engine_url_v2", engineUrl);
+        const engineUrl = dom.engineUrlInput.value.trim()
+          || (uiState.latest && uiState.latest.doctor && uiState.latest.doctor.engine_url)
+          || "";
+        if (engineUrl) safeSetLS("cybershield_engine_url_v2", engineUrl);
         dom.summaryModal.classList.remove("open");
         const roster = (uiState.latest && Array.isArray(uiState.latest.roster)) ? uiState.latest.roster : [];
         let urls = roster.filter((r) => r.online !== false && r.reachable_from_generator).map((r) => r.url);
@@ -2307,17 +2309,23 @@
       const legacyEngine = safeGetLS("cybershield_engine_url");
       const migratedEngine = (legacyEngine && !/:8100\/?$/.test(legacyEngine)) ? legacyEngine : "";
       const effectiveSavedEngine = savedEngineV2 || migratedEngine;
-      dom.engineUrlInput.value = effectiveSavedEngine || "http://127.0.0.1:8000";
+      dom.engineUrlInput.value = effectiveSavedEngine || "";
       dom.victimUrlInput.value = safeGetLS("cybershield_victim_url") || "";
 
       fetchWithTimeout("/api/config").then((cfg) => {
-        if (!effectiveSavedEngine && cfg.default_engine) {
+        if (cfg.default_engine && (!effectiveSavedEngine || !dom.engineUrlInput.value.trim())) {
           dom.engineUrlInput.value = cfg.default_engine;
+        } else if (!dom.engineUrlInput.value.trim()) {
+          dom.engineUrlInput.value = "http://127.0.0.1:8000";
         }
         if (cfg.default_victim && !safeGetLS("cybershield_victim_url")) {
           dom.victimUrlInput.value = cfg.default_victim;
         }
-      }).catch(() => {});
+      }).catch(() => {
+        if (!dom.engineUrlInput.value.trim()) {
+          dom.engineUrlInput.value = "http://127.0.0.1:8000";
+        }
+      });
 
       renderRoster([], null);
 

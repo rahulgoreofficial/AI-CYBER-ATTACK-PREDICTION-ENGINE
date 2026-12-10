@@ -19,6 +19,8 @@ import ExplanationPanel from '../components/ExplanationPanel';
 import RecommendationPanel from '../components/RecommendationPanel';
 import AttackPath from '../components/AttackPath';
 import SimIncidentTimeline from '../components/SimIncidentTimeline';
+import CampaignPanel from '../components/CampaignPanel';
+import AttackPropertiesPanel from '../components/AttackPropertiesPanel';
 
 /**
  * Dashboard — Real-time Live SOC Cybersecurity Dashboard.
@@ -731,6 +733,10 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
         <SimIncidentTimeline simState={simState} />
+        <div className="sim-live-grid">
+          <CampaignPanel simState={simState} />
+          <AttackPropertiesPanel simState={simState} />
+        </div>
 
         <div className="cyber-card" style={{ padding: 'var(--space-md)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
@@ -790,6 +796,7 @@ export default function Dashboard({
             onDeviceSelect={handleDeviceSelect}
             attackPath={attackPath}
             sourceNode={graphSourceNode}
+            campaigns={simState?.campaigns}
           />
         </div>
       </div>
@@ -855,6 +862,7 @@ export default function Dashboard({
               onDeviceSelect={handleDeviceSelect}
               attackPath={attackPath}
               sourceNode={graphSourceNode}
+              campaigns={simState?.campaigns}
             />
           </div>
           <AttackPath
@@ -910,6 +918,7 @@ export default function Dashboard({
             onDeviceSelect={handleDeviceSelect}
             attackPath={attackPath}
             sourceNode={graphSourceNode}
+            campaigns={simState?.campaigns}
           />
         )}
       </div>
