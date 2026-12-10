@@ -1,0 +1,291 @@
+{
+  "model_name": "xgboost_ranker (ensemble leader: ensemble)",
+  "schema_version": "1.0.0",
+  "training_data_hash": "b87f673dff658c21",
+  "provenance": "lab_generated",
+  "seed": 101,
+  "features": [
+    "hop_distance",
+    "is_direct_neighbor",
+    "edge_weight",
+    "path_reachability",
+    "criticality",
+    "vulnerability",
+    "exposure",
+    "deg_centrality",
+    "betweenness_centrality",
+    "closeness_centrality",
+    "pagerank",
+    "zone_same",
+    "zone_tier_delta",
+    "beh_was_probed",
+    "beh_from_cur_count",
+    "beh_from_cur_flows",
+    "beh_from_cur_probe_intensity",
+    "beh_failed_conn_ratio",
+    "beh_time_since_first_probe_s",
+    "beh_tempo",
+    "beh_port_seq_score",
+    "beh_total_to_cand_flows"
+  ],
+  "val_metrics": {
+    "n_steps": 2593,
+    "top1": {
+      "mean": 0.4408,
+      "ci95_low": 0.42191,
+      "ci95_high": 0.45818
+    },
+    "top3": {
+      "mean": 0.83995,
+      "ci95_low": 0.82645,
+      "ci95_high": 0.85271
+    },
+    "mrr": {
+      "mean": 0.64775,
+      "ci95_low": 0.63559,
+      "ci95_high": 0.65889
+    },
+    "ndcg3": {
+      "mean": 0.67401,
+      "ci95_low": 0.66089,
+      "ci95_high": 0.68587
+    },
+    "horizon_top1": {
+      "mean": 0.47435,
+      "ci95_low": 0.45583,
+      "ci95_high": 0.49248
+    },
+    "horizon_top3": {
+      "mean": 0.85692,
+      "ci95_low": 0.84342,
+      "ci95_high": 0.86966
+    },
+    "brier_multiclass": {
+      "mean": 0.64994,
+      "ci95_low": 0.63797,
+      "ci95_high": 0.66339
+    },
+    "brier_top1": {
+      "mean": 0.21189,
+      "ci95_low": 0.20534,
+      "ci95_high": 0.21852
+    },
+    "nll": {
+      "mean": 1.28233,
+      "ci95_low": 1.25566,
+      "ci95_high": 1.31139
+    },
+    "lead_time_s": {
+      "mean": 11.87404,
+      "ci95_low": 11.46826,
+      "ci95_high": 12.27203
+    },
+    "ece": 0.03689,
+    "calibration_bins": [
+      {
+        "bin_low": 0.0,
+        "bin_high": 0.1,
+        "count": 11,
+        "mean_conf": 0.09099,
+        "mean_acc": 0.09091
+      },
+      {
+        "bin_low": 0.1,
+        "bin_high": 0.2,
+        "count": 195,
+        "mean_conf": 0.15672,
+        "mean_acc": 0.19487
+      },
+      {
+        "bin_low": 0.2,
+        "bin_high": 0.3,
+        "count": 366,
+        "mean_conf": 0.25475,
+        "mean_acc": 0.25683
+      },
+      {
+        "bin_low": 0.3,
+        "bin_high": 0.4,
+        "count": 542,
+        "mean_conf": 0.35208,
+        "mean_acc": 0.3155
+      },
+      {
+        "bin_low": 0.4,
+        "bin_high": 0.5,
+        "count": 479,
+        "mean_conf": 0.44896,
+        "mean_acc": 0.44259
+      },
+      {
+        "bin_low": 0.5,
+        "bin_high": 0.6,
+        "count": 410,
+        "mean_conf": 0.54762,
+        "mean_acc": 0.52927
+      },
+      {
+        "bin_low": 0.6,
+        "bin_high": 0.7,
+        "count": 248,
+        "mean_conf": 0.6464,
+        "mean_acc": 0.54435
+      },
+      {
+        "bin_low": 0.7,
+        "bin_high": 0.8,
+        "count": 127,
+        "mean_conf": 0.74658,
+        "mean_acc": 0.54331
+      },
+      {
+        "bin_low": 0.8,
+        "bin_high": 0.9,
+        "count": 47,
+        "mean_conf": 0.84691,
+        "mean_acc": 0.82979
+      },
+      {
+        "bin_low": 0.9,
+        "bin_high": 1.0,
+        "count": 168,
+        "mean_conf": 0.96359,
+        "mean_acc": 0.99405
+      }
+    ]
+  },
+  "test_metrics": {
+    "n_steps": 2596,
+    "top1": {
+      "mean": 0.41718,
+      "ci95_low": 0.39676,
+      "ci95_high": 0.43529
+    },
+    "top3": {
+      "mean": 0.81317,
+      "ci95_low": 0.79777,
+      "ci95_high": 0.82935
+    },
+    "mrr": {
+      "mean": 0.62554,
+      "ci95_low": 0.61154,
+      "ci95_high": 0.63807
+    },
+    "ndcg3": {
+      "mean": 0.64766,
+      "ci95_low": 0.63226,
+      "ci95_high": 0.66119
+    },
+    "horizon_top1": {
+      "mean": 0.44954,
+      "ci95_low": 0.4291,
+      "ci95_high": 0.46803
+    },
+    "horizon_top3": {
+      "mean": 0.83475,
+      "ci95_low": 0.81972,
+      "ci95_high": 0.84977
+    },
+    "brier_multiclass": {
+      "mean": 0.65263,
+      "ci95_low": 0.63913,
+      "ci95_high": 0.66703
+    },
+    "brier_top1": {
+      "mean": 0.19788,
+      "ci95_low": 0.19218,
+      "ci95_high": 0.2044
+    },
+    "nll": {
+      "mean": 1.30961,
+      "ci95_low": 1.27756,
+      "ci95_high": 1.34177
+    },
+    "lead_time_s": {
+      "mean": 12.33508,
+      "ci95_low": 11.91153,
+      "ci95_high": 12.72516
+    },
+    "ece": 0.05433,
+    "calibration_bins": [
+      {
+        "bin_low": 0.0,
+        "bin_high": 0.1,
+        "count": 13,
+        "mean_conf": 0.08873,
+        "mean_acc": 0.07692
+      },
+      {
+        "bin_low": 0.1,
+        "bin_high": 0.2,
+        "count": 234,
+        "mean_conf": 0.15528,
+        "mean_acc": 0.16239
+      },
+      {
+        "bin_low": 0.2,
+        "bin_high": 0.3,
+        "count": 360,
+        "mean_conf": 0.25337,
+        "mean_acc": 0.21111
+      },
+      {
+        "bin_low": 0.3,
+        "bin_high": 0.4,
+        "count": 522,
+        "mean_conf": 0.35303,
+        "mean_acc": 0.28161
+      },
+      {
+        "bin_low": 0.4,
+        "bin_high": 0.5,
+        "count": 462,
+        "mean_conf": 0.4472,
+        "mean_acc": 0.39394
+      },
+      {
+        "bin_low": 0.5,
+        "bin_high": 0.6,
+        "count": 395,
+        "mean_conf": 0.54486,
+        "mean_acc": 0.48861
+      },
+      {
+        "bin_low": 0.6,
+        "bin_high": 0.7,
+        "count": 250,
+        "mean_conf": 0.64494,
+        "mean_acc": 0.568
+      },
+      {
+        "bin_low": 0.7,
+        "bin_high": 0.8,
+        "count": 134,
+        "mean_conf": 0.74444,
+        "mean_acc": 0.67164
+      },
+      {
+        "bin_low": 0.8,
+        "bin_high": 0.9,
+        "count": 51,
+        "mean_conf": 0.83943,
+        "mean_acc": 0.76471
+      },
+      {
+        "bin_low": 0.9,
+        "bin_high": 1.0,
+        "count": 175,
+        "mean_conf": 0.95937,
+        "mean_acc": 1.0
+      }
+    ],
+    "seed": 101,
+    "best_params": {
+      "max_depth": 6,
+      "learning_rate": 0.08,
+      "n_estimators": 160,
+      "reg_lambda": 2.0
+    },
+    "temperature": 1.25
+  }
+}

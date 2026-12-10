@@ -1,0 +1,16 @@
+split,model,top1_mean,top3_mean,mrr
+chronological,best_baseline:empirical_markov,0.39099,0.80778,0.61182
+chronological,xgboost_ranker,0.41063,0.81741,0.62233
+chronological,gnn_scorer,0.41487,0.8124,0.62518
+chronological,gru_scorer,0.41448,0.81549,0.62432
+chronological,ensemble,0.41718,0.81317,0.62608
+unseen_topologies,best_baseline:empirical_markov,0.36586,0.78783,0.58972
+unseen_topologies,xgboost_ranker,0.41407,0.81786,0.62357
+unseen_topologies,gnn_scorer,0.40577,0.8143,0.62108
+unseen_topologies,gru_scorer,0.40695,0.81391,0.61892
+unseen_topologies,ensemble,0.41011,0.81312,0.6223
+unseen_policies,best_baseline:empirical_markov,0.38264,0.78362,0.59817
+unseen_policies,xgboost_ranker,0.39568,0.79218,0.60925
+unseen_policies,gnn_scorer,0.40424,0.80073,0.61577
+unseen_policies,gru_scorer,0.3969,0.80155,0.61183
+unseen_policies,ensemble,0.40139,0.80399,0.6139

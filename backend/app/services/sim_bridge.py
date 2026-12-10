@@ -47,6 +47,13 @@ from backend.app.services.prediction_service import (
     calculate_device_dynamic_risk,
     get_live_device_explanation,
 )
+from research.forecast.features import (
+    CANONICAL_FEATURES,
+    FEATURE_SCHEMA_VERSION,
+    build_topology_cache,
+    extract_candidate_features,
+    load_feature_schema,
+)
 
 logger = logging.getLogger("backend.sim_bridge")
 
@@ -783,6 +790,54 @@ class SimBridge:
     def _active_risk_path_locked(self) -> str:
         return "trained_model" if self._trained_risk_scorer is not None else "rule_based"
 
+    def extract_candidate_features_live_locked(
+        self,
+        attacked_id: str,
+        candidate_ids: list[str],
+        decision_ts: Optional[float] = None,
+    ) -> tuple[Any, tuple[str, ...]]:
+        """Extract shared Schema V1 candidate features on the live SimBridge graph."""
+        ref_ts = float(decision_ts if decision_ts is not None else time.time())
+        nodes_meta: dict[str, dict[str, Any]] = {}
+        for nid, dev in self._devices.items():
+            nodes_meta[nid] = {
+                "id": nid,
+                "role": dev.get("role", "workstation"),
+                "zone": dev.get("zone") or dev.get("role", "workstation"),
+                "criticality": float(dev.get("criticality", 0.5)),
+                "vulnerability": float(dev.get("vulnerability", 0.4)),
+                "exposure": self._compute_exposure_locked(nid),
+                "ip": dev.get("ip", ""),
+            }
+        edges = self._build_edges_locked()
+        topo_cache = build_topology_cache("sim_live_graph", nodes_meta, edges)
+        mat = extract_candidate_features(
+            topo_cache,
+            attacked_id,
+            candidate_ids,
+            list(self._telemetry_recent),
+            ref_ts,
+        )
+        return mat, CANONICAL_FEATURES
+
+    def extract_candidate_features_live(
+        self,
+        attacked_id: str,
+        candidate_ids: list[str],
+        decision_ts: Optional[float] = None,
+    ) -> dict[str, Any]:
+        with self._lock:
+            schema = load_feature_schema()
+            mat, cols = self.extract_candidate_features_live_locked(
+                attacked_id, candidate_ids, decision_ts=decision_ts
+            )
+            return {
+                "schema_version": FEATURE_SCHEMA_VERSION,
+                "schema_hash": schema.get("schema_hash"),
+                "features": list(cols),
+                "matrix": mat.tolist(),
+            }
+
     def _compute_forecast_locked(self, attacked_id: str, intensity: float) -> tuple[list[dict[str, Any]], Optional[dict[str, Any]], list[dict[str, Any]]]:
         now_wall = time.time()
         candidates = [
@@ -792,8 +847,12 @@ class SimBridge:
         if not candidates:
             return [], None, []
 
+        cand_ids = [c["id"] for c in candidates]
+        feat_mat, feat_cols = self.extract_candidate_features_live_locked(attacked_id, cand_ids, decision_ts=now_wall)
+        feat_by_id = {cid: feat_mat[i] for i, cid in enumerate(cand_ids)}
+
         # Build Markov matrix over [attacked_id] + candidate ids
-        active_ids = [attacked_id] + [c["id"] for c in candidates]
+        active_ids = [attacked_id] + cand_ids
         _, start_dist = compute_markov_transitions(
             active_ids,
             self._devices,
@@ -805,7 +864,12 @@ class SimBridge:
         for cand in candidates:
             cid = cand["id"]
             m_prob = float(start_dist.get(cid, 0.0))
-            rows.append(self.compute_risk(cand, attacked_id, intensity, markov_prob=m_prob))
+            row = self.compute_risk(cand, attacked_id, intensity, markov_prob=m_prob)
+            row["feature_schema_version"] = FEATURE_SCHEMA_VERSION
+            row["shared_features"] = {
+                feat_cols[j]: round(float(feat_by_id[cid][j]), 5) for j in range(len(feat_cols))
+            }
+            rows.append(row)
 
         mode = str(self.config.get("mode", "markov"))
         if mode == "markov":
