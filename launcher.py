@@ -615,12 +615,20 @@ class LauncherApp:
             sim_bar, f"Start Endpoint (:{self.ctrl.target_port})", self.CARD_ALT,
             lambda: self.ctrl.toggle_sim_companion("target"),
         )
-        self._tgt_btn.pack(side="left", padx=(0, 6))
+        self._tgt_btn.pack(side="left", padx=(0, 4))
+        self._make_btn(
+            sim_bar, f"Open :{self.ctrl.target_port}", self.CARD_ALT,
+            self._open_target_ui,
+        ).pack(side="left", padx=(0, 10))
         self._atk_btn = self._make_btn(
             sim_bar, f"Start Generator (:{self.ctrl.attacker_port})", self.CARD_ALT,
             lambda: self.ctrl.toggle_sim_companion("attacker"),
         )
-        self._atk_btn.pack(side="left", padx=(0, 6))
+        self._atk_btn.pack(side="left", padx=(0, 4))
+        self._make_btn(
+            sim_bar, f"Open :{self.ctrl.attacker_port}", self.CARD_ALT,
+            self._open_attacker_ui,
+        ).pack(side="left", padx=(0, 6))
 
         # Log Console Area
         log_frame = tk.Frame(self.root, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
@@ -767,6 +775,12 @@ class LauncherApp:
 
     def _open_dashboard(self) -> None:
         webbrowser.open(f"http://localhost:{self.ctrl.frontend_port}")
+
+    def _open_target_ui(self) -> None:
+        webbrowser.open(f"http://127.0.0.1:{self.ctrl.target_port}")
+
+    def _open_attacker_ui(self) -> None:
+        webbrowser.open(f"http://127.0.0.1:{self.ctrl.attacker_port}")
 
     def _update_badge(self, dot: tk.Canvas, lbl: tk.Label, state: str, port: int) -> None:
         colors = {

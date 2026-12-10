@@ -23,23 +23,27 @@ if not defined PY_CMD (
     exit /b 1
 )
 
-if not "%~1"=="" goto run_with_args
-if defined CYBERSHIELD_ENGINE_URL goto run_with_args
-if exist ".target_settings.json" goto run_with_args
+if not "%~1"=="" (
+    echo Starting CyberShield AI Target UI ^(http://127.0.0.1:9001^)...
+    %PY_CMD% target.py %*
+    goto end
+)
 
-echo ====================================================================
-echo CyberShield AI - Monitored Endpoint Simulator
-echo ====================================================================
-set "ENG_URL="
-set /p "ENG_URL=Enter Main Engine URL [Press Enter for http://127.0.0.1:8000]: "
-if not defined ENG_URL set "ENG_URL=http://127.0.0.1:8000"
-echo Starting with --engine %ENG_URL% ^(saving in .target_settings.json^)...
-%PY_CMD% target.py --engine "%ENG_URL%" --save-engine
-goto end
+%PY_CMD% -c "import socket,sys; s=socket.socket(); s.settimeout(0.3); sys.exit(0 if s.connect_ex(('127.0.0.1',9001))==0 else 1)" >nul 2>&1
+if not errorlevel 1 (
+    echo CyberShield AI Target App is already running at http://127.0.0.1:9001
+    start "" "http://127.0.0.1:9001"
+    goto end
+)
 
-:run_with_args
-echo Starting CyberShield AI Monitored Endpoint...
-%PY_CMD% target.py %*
+echo Starting CyberShield AI Target UI at http://127.0.0.1:9001 ...
+if defined CYBERSHIELD_ENGINE_URL (
+    %PY_CMD% target.py --open
+) else if exist ".target_settings.json" (
+    %PY_CMD% target.py --open
+) else (
+    %PY_CMD% target.py --engine "http://127.0.0.1:8000" --open
+)
 
 :end
 pause

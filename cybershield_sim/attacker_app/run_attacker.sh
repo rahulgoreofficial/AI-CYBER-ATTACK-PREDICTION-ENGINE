@@ -12,12 +12,10 @@ else
   PYTHON_BIN="python"
 fi
 
-if [[ $# -eq 0 && -z "${CYBERSHIELD_ENGINE_URL:-}" && ! -f ".attacker_settings.json" && -t 0 ]]; then
-  read -r -p "Enter Main Engine URL [http://127.0.0.1:8000]: " ENG_URL
-  ENG_URL="${ENG_URL:-http://127.0.0.1:8000}"
-  echo "Starting CyberShield AI Synthetic Telemetry Generator (--engine $ENG_URL)..."
-  exec "$PYTHON_BIN" attacker.py --engine "$ENG_URL" --save-engine
+if [[ $# -gt 0 ]]; then
+  exec "$PYTHON_BIN" attacker.py "$@"
+elif [[ -n "${CYBERSHIELD_ENGINE_URL:-}" || -f ".attacker_settings.json" ]]; then
+  exec "$PYTHON_BIN" attacker.py --open
+else
+  exec "$PYTHON_BIN" attacker.py --engine "http://127.0.0.1:8000" --victim "http://127.0.0.1:9001" --open
 fi
-
-echo "Starting CyberShield AI Synthetic Telemetry Generator..."
-exec "$PYTHON_BIN" attacker.py "$@"

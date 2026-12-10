@@ -12,12 +12,10 @@ else
   PYTHON_BIN="python"
 fi
 
-if [[ $# -eq 0 && -z "${CYBERSHIELD_ENGINE_URL:-}" && ! -f ".target_settings.json" && -t 0 ]]; then
-  read -r -p "Enter Main Engine URL [http://127.0.0.1:8000]: " ENG_URL
-  ENG_URL="${ENG_URL:-http://127.0.0.1:8000}"
-  echo "Starting CyberShield AI Monitored Endpoint (--engine $ENG_URL)..."
-  exec "$PYTHON_BIN" target.py --engine "$ENG_URL" --save-engine
+if [[ $# -gt 0 ]]; then
+  exec "$PYTHON_BIN" target.py "$@"
+elif [[ -n "${CYBERSHIELD_ENGINE_URL:-}" || -f ".target_settings.json" ]]; then
+  exec "$PYTHON_BIN" target.py --open
+else
+  exec "$PYTHON_BIN" target.py --engine "http://127.0.0.1:8000" --open
 fi
-
-echo "Starting CyberShield AI Monitored Endpoint..."
-exec "$PYTHON_BIN" target.py "$@"

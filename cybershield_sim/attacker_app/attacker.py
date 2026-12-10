@@ -27,6 +27,7 @@ import time
 from typing import Any, Literal
 from urllib.parse import urlsplit
 import uuid
+import webbrowser
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -2448,6 +2449,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--save-engine", action="store_true", help="Save --engine URL inside local .attacker_settings.json")
     parser.add_argument("--listen-announce", action="store_true", help="Listen for optional UDP JSON broadcasts on --announce-port")
     parser.add_argument("--announce-port", type=int, default=DEFAULT_ANNOUNCE_PORT, help="UDP discovery port (default 9099)")
+    parser.add_argument("--open", action="store_true", help="Auto-open the Generator UI in the default browser on startup")
     return parser.parse_args()
 
 
@@ -2522,7 +2524,14 @@ def main() -> None:
         print(f"[!] WARNING: {runtime._ip_warning}")
     if args.listen_announce:
         print(f"UDP Announce  : listening on :{args.announce_port}")
+    print(f">>> Open Attacker UI in browser: http://127.0.0.1:{args.port}")
     print("=" * 68)
+
+    if args.open:
+        _open_url = f"http://127.0.0.1:{args.port}"
+        _t = threading.Timer(0.9, lambda: webbrowser.open(_open_url))
+        _t.daemon = True
+        _t.start()
 
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
 

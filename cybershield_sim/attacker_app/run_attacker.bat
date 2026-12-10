@@ -23,23 +23,27 @@ if not defined PY_CMD (
     exit /b 1
 )
 
-if not "%~1"=="" goto run_with_args
-if defined CYBERSHIELD_ENGINE_URL goto run_with_args
-if exist ".attacker_settings.json" goto run_with_args
+if not "%~1"=="" (
+    echo Starting CyberShield AI Attacker UI ^(http://127.0.0.1:9002^)...
+    %PY_CMD% attacker.py %*
+    goto end
+)
 
-echo ====================================================================
-echo CyberShield AI - Synthetic Telemetry Generator
-echo ====================================================================
-set "ENG_URL="
-set /p "ENG_URL=Enter Main Engine URL [Press Enter for http://127.0.0.1:8000]: "
-if not defined ENG_URL set "ENG_URL=http://127.0.0.1:8000"
-echo Starting with --engine %ENG_URL% ^(saving in .attacker_settings.json^)...
-%PY_CMD% attacker.py --engine "%ENG_URL%" --save-engine
-goto end
+%PY_CMD% -c "import socket,sys; s=socket.socket(); s.settimeout(0.3); sys.exit(0 if s.connect_ex(('127.0.0.1',9002))==0 else 1)" >nul 2>&1
+if not errorlevel 1 (
+    echo CyberShield AI Attacker App is already running at http://127.0.0.1:9002
+    start "" "http://127.0.0.1:9002"
+    goto end
+)
 
-:run_with_args
-echo Starting CyberShield AI Synthetic Telemetry Generator...
-%PY_CMD% attacker.py %*
+echo Starting CyberShield AI Attacker UI at http://127.0.0.1:9002 ...
+if defined CYBERSHIELD_ENGINE_URL (
+    %PY_CMD% attacker.py --open
+) else if exist ".attacker_settings.json" (
+    %PY_CMD% attacker.py --open
+) else (
+    %PY_CMD% attacker.py --engine "http://127.0.0.1:8000" --victim "http://127.0.0.1:9001" --open
+)
 
 :end
 pause
