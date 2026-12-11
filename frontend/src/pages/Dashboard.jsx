@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   fetchNetwork,
   fetchRisk,
@@ -39,6 +39,7 @@ export default function Dashboard({
   simState = null,
   wsStatus = 'disconnected',
   lastLanEvent = null,
+  onOpenLiveIncident = null,
 }) {
   // Real-time Data state
   const [networkData, setNetworkData] = useState(null);
@@ -86,6 +87,11 @@ export default function Dashboard({
     selectedDeviceRef.current = selectedDevice;
   }, [selectedDevice]);
 
+  const simStateRef = useRef(simState);
+  useEffect(() => {
+    simStateRef.current = simState;
+  }, [simState]);
+
   const prevDeviceCountRef = useRef(0);
   const toastTimersRef = useRef(new Set());
 
@@ -107,7 +113,7 @@ export default function Dashboard({
     toastTimersRef.current.add(timer);
   }, []);
 
-  const syncNetworkWithRisk = (netData, riskScores) => {
+  const syncNetworkWithRisk = useCallback((netData, riskScores) => {
     if (!netData?.nodes || !riskScores) return netData;
     const riskMap = {};
     for (const r of riskScores) {
@@ -121,12 +127,99 @@ export default function Dashboard({
           risk_score: r.dynamic_risk_score,
           risk_level: r.risk_level,
           attack_probability: r.attack_probability,
+          ...(r.sim_state !== undefined ? { sim_state: r.sim_state } : {}),
         };
       }
       return node;
     });
     return { ...netData, nodes: updatedNodes };
-  };
+  }, []);
+
+  const overlayLiveSimOnNetwork = useCallback((netData, simSnapshot, sourceMode) => {
+    if (!netData?.nodes || !simSnapshot) return netData;
+    const priority = { isolated: 4, under_attack: 3, predicted: 2, normal: 1 };
+    const byId = {};
+    const byIp = {};
+    const registerEntry = (keyMap, key, entry) => {
+      if (!key) return;
+      const prev = keyMap[key];
+      if (!prev || (priority[entry.state] || 0) >= (priority[prev.state] || 0)) {
+        keyMap[key] = entry;
+      }
+    };
+
+    for (const d of simSnapshot.devices || []) {
+      if (!d || d.online === false) continue;
+      const entry = {
+        id: d.id,
+        name: d.name || '',
+        ip: d.ip || '',
+        role: d.role || '',
+        state: d.state || 'normal',
+      };
+      registerEntry(byId, d.id, entry);
+      if (d.ip) registerEntry(byIp, d.ip, entry);
+    }
+
+    const openInc = simSnapshot.incident && simSnapshot.incident.lifecycle !== 'closed'
+      ? simSnapshot.incident
+      : null;
+    if (openInc) {
+      const incEntry = {
+        id: openInc.victim,
+        name: openInc.victim_name || '',
+        ip: openInc.victim_ip || '',
+        role: openInc.victim_role || '',
+        state: 'under_attack',
+      };
+      if ((byId[openInc.victim]?.state || '') !== 'isolated') {
+        registerEntry(byId, openInc.victim, incEntry);
+      }
+      if (openInc.victim_ip && (byIp[openInc.victim_ip]?.state || '') !== 'isolated') {
+        registerEntry(byIp, openInc.victim_ip, incEntry);
+      }
+      const predId = openInc.predicted?.id;
+      if (predId && (priority[byId[predId]?.state] || 0) < priority.predicted) {
+        registerEntry(byId, predId, { id: predId, state: 'predicted', name: '', ip: '' });
+      }
+    }
+
+    let changed = false;
+    const updatedNodes = netData.nodes.map((node) => {
+      if (node.is_synthetic_source) return node;
+      const match = byId[node.id] || (sourceMode === 'lan' && node.ip_address ? byIp[node.ip_address] : null);
+      if (!match || !match.state || match.state === 'normal') {
+        if (sourceMode === 'lan' && node.sim_state) {
+          changed = true;
+          return { ...node, sim_state: null };
+        }
+        return node;
+      }
+
+      const nextNode = { ...node, sim_state: match.state };
+      if (match.name && !node.virtual) {
+        const ipStr = match.ip || node.ip_address || '';
+        const roleTag = match.role === 'mobile' || node.type === 'mobile'
+          ? 'MOBILE'
+          : String(node.type || match.role || 'ENDPOINT').toUpperCase();
+        if (match.name.toLowerCase().includes(roleTag.toLowerCase()) || !ipStr) {
+          nextNode.label = match.name;
+        } else {
+          nextNode.label = match.name.includes(ipStr) ? match.name : `${match.name}\n${ipStr}`;
+        }
+        nextNode.hostname = match.name;
+      }
+      if (match.state === 'under_attack') {
+        nextNode.risk_level = 'critical';
+        nextNode.risk_score = Math.max(Number(node.risk_score || 0), 0.96);
+        nextNode.attack_probability = Math.max(Number(node.attack_probability || 0), 0.96);
+      }
+      changed = true;
+      return nextNode;
+    });
+
+    return changed ? { ...netData, nodes: updatedNodes } : netData;
+  }, []);
 
   // ── Handle shared LAN WebSocket events in 'lan' mode ──────────────────────
   useEffect(() => {
@@ -196,7 +289,7 @@ export default function Dashboard({
       };
 
       queueMicrotask(() => {
-        setNetworkData(netData);
+        setNetworkData(overlayLiveSimOnNetwork(netData, simStateRef.current, 'lan'));
         setLastSyncTime(new Date().toLocaleTimeString());
         setStreamCycles(event.scan_cycle || ((c) => c + 1));
         onDataLoaded?.({ deviceCount: nodes.length });
@@ -223,7 +316,45 @@ export default function Dashboard({
     if (event.type === 'network_switch') {
       queueMicrotask(() => addNotification('connect', `Network Switch: subnet ${event.subnet || 'new network'}`));
     }
-  }, [lastLanEvent, networkSource, topK, selectedModel, addNotification, onDataLoaded]);
+  }, [lastLanEvent, networkSource, topK, selectedModel, addNotification, onDataLoaded, overlayLiveSimOnNetwork]);
+
+  const lanSimAlertKey = (() => {
+    if (!simState) return '';
+    const inc = simState.incident;
+    const incKey = inc
+      ? `${inc.id || ''}:${inc.lifecycle || ''}:${inc.victim || ''}:${inc.victim_name || ''}:${inc.predicted?.id || ''}`
+      : 'none';
+    const devKey = (simState.devices || [])
+      .filter((d) => d && d.online !== false && d.state && d.state !== 'normal')
+      .map((d) => `${d.id || ''}:${d.name || ''}:${d.ip || ''}:${d.state || ''}`)
+      .sort()
+      .join('|');
+    return `${incKey}::${devKey}`;
+  })();
+
+  useEffect(() => {
+    if (networkSource !== 'lan' || !lanSimAlertKey) return undefined;
+    let active = true;
+    const refreshLanSimState = async () => {
+      try {
+        const [riskResp, predResp] = await Promise.all([
+          fetchRisk(null, 'lan'),
+          fetchPredictions(null, topK, selectedModel, 'lan'),
+        ]);
+        if (!active) return;
+        setRiskData(riskResp);
+        setPredictions(predResp);
+        setNetworkData((prev) =>
+          overlayLiveSimOnNetwork(syncNetworkWithRisk(prev, riskResp?.entries), simStateRef.current, 'lan')
+        );
+        setLastSyncTime(new Date().toLocaleTimeString());
+      } catch {
+        // Ignore transient poll errors cleanly
+      }
+    };
+    refreshLanSimState();
+    return () => { active = false; };
+  }, [networkSource, lanSimAlertKey, topK, selectedModel, syncNetworkWithRisk, overlayLiveSimOnNetwork]);
 
   // ── Live Simulation synchronization when in 'sim' mode ────────────────────
   useEffect(() => {
@@ -248,7 +379,7 @@ export default function Dashboard({
     };
     syncLabViews();
     return () => { active = false; };
-  }, [networkSource, simState, topK, selectedModel, onDataLoaded]);
+  }, [networkSource, simState, topK, selectedModel, onDataLoaded, syncNetworkWithRisk]);
 
   // ── 1. Initial Load on mode/model change ──────────────────────────────────
   useEffect(() => {
@@ -264,7 +395,11 @@ export default function Dashboard({
         ]);
         if (!active) return;
 
-        const syncedNet = syncNetworkWithRisk(netData, riskResp?.entries);
+        const syncedNet = overlayLiveSimOnNetwork(
+          syncNetworkWithRisk(netData, riskResp?.entries),
+          simStateRef.current,
+          networkSource
+        );
         setNetworkData(syncedNet);
         setRiskData(riskResp);
         setPredictions(predResp);
@@ -298,7 +433,7 @@ export default function Dashboard({
 
     initLiveStream();
     return () => { active = false; };
-  }, [networkSource, selectedModel, topK, onDeviceSelect, onDataLoaded]);
+  }, [networkSource, selectedModel, topK, onDeviceSelect, onDataLoaded, syncNetworkWithRisk, overlayLiveSimOnNetwork]);
 
   // ── 2. Periodic Polling for non-sim modes (6 s) ───────────────────────────
   useEffect(() => {
@@ -313,7 +448,9 @@ export default function Dashboard({
 
         setRiskData(riskResp);
         setPredictions(predResp);
-        setNetworkData((prev) => syncNetworkWithRisk(prev, riskResp?.entries));
+        setNetworkData((prev) =>
+          overlayLiveSimOnNetwork(syncNetworkWithRisk(prev, riskResp?.entries), simStateRef.current, networkSource)
+        );
         setLastSyncTime(new Date().toLocaleTimeString());
         setStreamCycles((c) => c + 1);
       } catch {
@@ -322,7 +459,7 @@ export default function Dashboard({
     }, 6000);
 
     return () => clearInterval(streamInterval);
-  }, [autoStream, networkSource, selectedModel, topK]);
+  }, [autoStream, networkSource, selectedModel, topK, syncNetworkWithRisk, overlayLiveSimOnNetwork]);
 
   // ── 3. Load Device-Specific Details (SHAP / Rule-Based, Recs, Attack Path) ─
   useEffect(() => {
@@ -369,7 +506,9 @@ export default function Dashboard({
         ]);
         setPredictions(predResp);
         setRiskData(riskResp);
-        setNetworkData((prev) => syncNetworkWithRisk(prev, riskResp?.entries));
+        setNetworkData((prev) =>
+          overlayLiveSimOnNetwork(syncNetworkWithRisk(prev, riskResp?.entries), simStateRef.current, networkSource)
+        );
       } else {
         if (result.predictions) {
           setPredictions({
@@ -782,16 +921,72 @@ export default function Dashboard({
     );
   };
 
+  const displayedNetworkData = useMemo(
+    () => (networkSource === 'lan' ? overlayLiveSimOnNetwork(networkData, simState, 'lan') : networkData),
+    [networkData, networkSource, simState, overlayLiveSimOnNetwork]
+  );
+
   const graphSourceNode = networkSource === 'sim' ? simState?.source_node || null : null;
+  const openSimIncident = simState?.incident && simState.incident.lifecycle !== 'closed' ? simState.incident : null;
+  const attackedGraphNodes = (displayedNetworkData?.nodes || []).filter((n) => n?.sim_state === 'under_attack');
+
+  const renderAttackWarningBanner = () => {
+    if (!openSimIncident && attackedGraphNodes.length === 0) return null;
+    const firstAttacked = attackedGraphNodes[0];
+    const rawName = openSimIncident?.victim_name
+      || (firstAttacked?.hostname && !String(firstAttacked.hostname).includes('localhost') ? firstAttacked.hostname : '')
+      || firstAttacked?.name
+      || openSimIncident?.victim
+      || firstAttacked?.id
+      || 'Monitored Endpoint';
+    const targetIp = openSimIncident?.victim_ip || firstAttacked?.ip_address || '';
+    const targetDisplay = targetIp && !String(rawName).includes(targetIp)
+      ? `${rawName} (${targetIp})`
+      : rawName;
+    const pattern = openSimIncident?.effective_pattern || openSimIncident?.pattern || 'ANOMALOUS_ACTIVITY';
+    const srcIp = openSimIncident?.src_ip || simState?.source_node?.ip || 'lab telemetry source';
+    const forecastName = openSimIncident?.predicted?.id || '';
+
+    return (
+      <div className="dashboard-attack-banner" role="alert">
+        <div className="dashboard-attack-banner__left">
+          <span className="dashboard-attack-banner__badge">
+            <span className="dashboard-attack-banner__dot" />
+            Network Under Attack
+          </span>
+          <span>
+            Active attack hitting <span className="font-mono" style={{ color: '#ffffff' }}>{targetDisplay}</span>
+            {' '}— signature <span className="font-mono">{pattern}</span> from <span className="font-mono">{srcIp}</span>
+          </span>
+          {forecastName && (
+            <span className="sim-chip">
+              Next target forecast: <span className="font-mono">{forecastName}</span>
+            </span>
+          )}
+          <span className="sim-source-notice">Source: synthetic lab telemetry</span>
+        </div>
+        {onOpenLiveIncident && (
+          <button
+            type="button"
+            className="cyber-btn cyber-btn--primary cyber-btn--sm"
+            onClick={onOpenLiveIncident}
+          >
+            Inspect &amp; Contain
+          </button>
+        )}
+      </div>
+    );
+  };
 
   if (activeSection === 'network') {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)', height: '100%' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <div style={{ flex: 1, minHeight: '620px' }}>
           <NetworkGraph
-            networkData={networkData}
+            networkData={displayedNetworkData}
             selectedDevice={selectedDevice}
             onDeviceSelect={handleDeviceSelect}
             attackPath={attackPath}
@@ -807,6 +1002,7 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <RiskTable
           riskData={riskData}
@@ -822,6 +1018,7 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <MetricsPanel evaluation={evaluation} simMetrics={simState?.metrics} />
       </div>
@@ -832,6 +1029,7 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-lg)' }}>
           <PredictionPanel
@@ -853,11 +1051,12 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)', height: '100%' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: 'var(--space-lg)', flex: 1 }}>
           <div style={{ minHeight: '550px' }}>
             <NetworkGraph
-              networkData={networkData}
+              networkData={displayedNetworkData}
               selectedDevice={selectedDevice}
               onDeviceSelect={handleDeviceSelect}
               attackPath={attackPath}
@@ -879,6 +1078,7 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-lg)' }}>
           <RiskTable
@@ -901,6 +1101,7 @@ export default function Dashboard({
       {renderNotifications()}
 
       <div className="dashboard__timeline">
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
       </div>
 
@@ -913,7 +1114,7 @@ export default function Dashboard({
           </div>
         ) : (
           <NetworkGraph
-            networkData={networkData}
+            networkData={displayedNetworkData}
             selectedDevice={selectedDevice}
             onDeviceSelect={handleDeviceSelect}
             attackPath={attackPath}

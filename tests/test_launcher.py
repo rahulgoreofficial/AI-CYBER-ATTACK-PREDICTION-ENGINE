@@ -63,6 +63,45 @@ class LauncherLifecycleTests(unittest.TestCase):
             description="both backend and frontend ports released after shutdown",
         )
 
+    def test_start_full_lab_preserves_dynamic_target_identity(self) -> None:
+        be_port = free_port()
+        fe_port = free_port()
+        tgt_port = free_port()
+        atk_port = free_port()
+        ctrl = LauncherController(
+            backend_port=be_port,
+            frontend_port=fe_port,
+            target_port=tgt_port,
+            attacker_port=atk_port,
+            frontend_mode="dev",
+        )
+        try:
+            ctrl.start_full_lab()
+            wait_until(
+                lambda: all(
+                    ctrl.get_statuses()[k] == "online"
+                    for k in ("backend", "frontend", "target", "attacker")
+                ),
+                timeout_s=40.0,
+                interval_s=0.3,
+                description="all 4 full-lab processes reach online state",
+            )
+            ok_tgt, tgt_status = probe_http(f"http://127.0.0.1:{tgt_port}/status", timeout=2.0)
+            self.assertTrue(ok_tgt)
+            self.assertIsInstance(tgt_status, dict)
+            self.assertTrue(tgt_status.get("sim_demo_victim"))
+            # Must not hardcode PC-DEMO-01 from launcher so mobile LAN auto-identity stays active
+            self.assertNotEqual(tgt_status.get("device_id"), "PC-DEMO-01")
+        finally:
+            ctrl.shutdown()
+
+        wait_until(
+            lambda: all(not is_port_in_use(p) for p in (be_port, fe_port, tgt_port, atk_port)),
+            timeout_s=8.0,
+            interval_s=0.2,
+            description="all 4 full-lab ports released cleanly after shutdown",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

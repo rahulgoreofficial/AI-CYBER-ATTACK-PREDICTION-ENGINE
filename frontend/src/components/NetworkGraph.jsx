@@ -76,9 +76,9 @@ export default function NetworkGraph({
     }
     if (simState === 'under_attack') {
       return {
-        color: '#ff4d5a',
-        borderColor: '#ff9099',
-        borderWidth: 4,
+        color: '#ff1f3d',
+        borderColor: '#ffffff',
+        borderWidth: 4.5,
         borderStyle: 'solid',
         opacity: 1,
         cls: 'under-attack-device',
@@ -180,6 +180,9 @@ export default function NetworkGraph({
       if (node.sim_state === 'isolated' && !String(displayLabel).includes('[LOCK]')) {
         displayLabel = `[LOCK] ${displayLabel}`;
       }
+      if (node.sim_state === 'under_attack' && !String(displayLabel).includes('UNDER ATTACK')) {
+        displayLabel = `${displayLabel}\n[UNDER ATTACK]`;
+      }
       if (node.virtual && !node.is_synthetic_source && !String(displayLabel).includes('virtual')) {
         displayLabel = `${displayLabel}\n[virtual]`;
       } else if (!node.virtual && !node.is_synthetic_source && String(node.department || '').includes('Monitored Endpoint') && !String(displayLabel).includes('Monitored Endpoint')) {
@@ -262,6 +265,7 @@ export default function NetworkGraph({
         for (const el of elements) {
           const target = cy.getElementById(el.data.id);
           if (target.length) {
+            target.removeStyle('underlay-opacity underlay-padding');
             target.data(el.data);
             target.classes(el.classes || '');
           }
@@ -333,6 +337,20 @@ export default function NetworkGraph({
             'border-color': '#dc2626',
             'background-opacity': 1,
             'z-index': 998,
+          },
+        },
+        {
+          selector: 'node.under-attack-device',
+          style: {
+            'background-color': '#ff1f3d',
+            'border-color': '#ffffff',
+            'border-width': 4.5,
+            'underlay-color': '#ff1f3d',
+            'underlay-padding': 11,
+            'underlay-opacity': 0.42,
+            'underlay-shape': 'ellipse',
+            color: '#ffe5e8',
+            'z-index': 1000,
           },
         },
         {
@@ -458,6 +476,14 @@ export default function NetworkGraph({
           if (moving.length > 0) {
             moving.style('line-dash-offset', offset);
           }
+          const attacked = cy.nodes('.under-attack-device');
+          if (attacked.length > 0) {
+            const wave = 0.5 + 0.5 * Math.sin(now / 260);
+            attacked.style({
+              'underlay-opacity': 0.28 + wave * 0.34,
+              'underlay-padding': Math.round(9 + wave * 7),
+            });
+          }
         }
       }
       rafId = window.requestAnimationFrame(step);
@@ -523,8 +549,36 @@ export default function NetworkGraph({
     }
   }, [attackPath]);
 
+  const attackedNodes = (networkData?.nodes || []).filter((n) => n?.sim_state === 'under_attack');
+
   return (
-    <div className="cyber-card network-graph" style={{ padding: 0, overflow: 'hidden' }}>
+    <div
+      className={`cyber-card network-graph${attackedNodes.length > 0 ? ' network-graph--under-attack' : ''}`}
+      style={{ padding: 0, overflow: 'hidden' }}
+    >
+      {attackedNodes.length > 0 && (
+        <div className="network-graph__attack-strip" role="status">
+          <span>
+            UNDER ATTACK:{' '}
+            <span className="font-mono">
+              {attackedNodes
+                .map((n) => {
+                  const base = n.hostname && !String(n.hostname).includes('localhost')
+                    ? n.hostname
+                    : String(n.label || n.id).replace(/\n+/g, ' ');
+                  return n.ip_address && !String(base).includes(n.ip_address)
+                    ? `${base} (${n.ip_address})`
+                    : base;
+                })
+                .join(', ')}
+            </span>
+          </span>
+          <span className="dashboard-attack-banner__badge">
+            <span className="dashboard-attack-banner__dot" />
+            Under Attack
+          </span>
+        </div>
+      )}
       <div ref={containerRef} className="network-graph__canvas" />
       <NetworkLegend />
     </div>
@@ -553,7 +607,7 @@ function getEdgeStyle(connectionType) {
 function NetworkLegend() {
   const stateItems = [
     { label: 'Normal', color: '#2ecc71' },
-    { label: 'Under Alert', color: '#ff4d5a' },
+    { label: 'Under Attack', color: '#ff1f3d' },
     { label: 'Forecast', color: '#ffb020' },
     { label: 'Isolated', color: '#6c8cff' },
     { label: 'Offline', color: '#71717a' },

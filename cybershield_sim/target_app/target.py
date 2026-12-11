@@ -276,6 +276,12 @@ class HitRequest(BaseModel):
     detail: str | None = Field(default=None, max_length=512)
 
 
+class IdentityUpdateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    role: str | None = Field(default=None, max_length=64)
+    ip: str | None = Field(default=None, max_length=64)
+
+
 class TargetRuntime:
     """Thread-safe runtime state and heartbeat manager for Target Device app."""
 
@@ -291,14 +297,19 @@ class TargetRuntime:
         announce: bool = False,
         announce_port: int = DEFAULT_ANNOUNCE_PORT,
         announce_interval: float = DEFAULT_ANNOUNCE_INTERVAL,
+        explicit_identity: bool = False,
     ) -> None:
         self._lock = threading.RLock()
         self.engine_url = validate_http_url(engine_url)
         self.name = name
         self.role = role if role in VALID_ROLES else "workstation"
         self.ip = ip
+        self._bind_ip = ip
         self.port = port
         self.device_id = build_human_device_id(device_id, name, port)
+        self._explicit_identity = bool(device_id or explicit_identity)
+        self._manual_identity = False
+        self._hb_wakeup = threading.Event()
         self.proxy = validate_http_url(proxy) if proxy else None
         self.announce = bool(announce)
         self.announce_port = int(announce_port)
@@ -408,6 +419,48 @@ class TargetRuntime:
                 },
             }
             return payload, self._version
+
+    def observe_viewer(self, client_ip: str | None, user_agent: str | None) -> None:
+        """Auto-identify a LAN mobile/remote browser client viewing the default host endpoint."""
+        cip = (client_ip or "").strip()
+        if not cip or is_loopback_host(cip) or cip == self._bind_ip:
+            return
+        ua = (user_agent or "").lower()
+        is_mobile = any(tok in ua for tok in ("android", "iphone", "ipad", "ipod", "mobile", "silk", "blackberry"))
+        if not is_mobile:
+            return
+        changed = False
+        with self._lock:
+            if self._explicit_identity or self._manual_identity:
+                return
+            desired_name = f"Mobile Device ({cip})"
+            if self.name != desired_name or self.role != "mobile" or self.ip != cip:
+                self.name = desired_name
+                self.role = "mobile"
+                self.ip = cip
+                self._version += 1
+                changed = True
+        if changed:
+            self._hb_wakeup.set()
+
+    def set_identity(self, name: str, role: str | None = None, ip: str | None = None) -> dict[str, Any]:
+        cleaned_name = (name or "").strip()[:128]
+        if not cleaned_name:
+            raise HTTPException(status_code=400, detail="Device name cannot be empty")
+        with self._lock:
+            self.name = cleaned_name
+            if role:
+                r = role.strip()
+                if r not in VALID_ROLES:
+                    raise HTTPException(status_code=400, detail=f"Invalid role: {r}")
+                self.role = r
+            if ip and ip.strip():
+                self.ip = ip.strip()[:64]
+            self._manual_identity = True
+            self._version += 1
+            out = {"device_id": self.device_id, "name": self.name, "role": self.role, "ip": self.ip}
+        self._hb_wakeup.set()
+        return out
 
     def record_inbound_contact(self, ip: str, path: str, kind: str, scenario: str | None = None) -> None:
         now_ts = time.time()
@@ -561,7 +614,7 @@ class TargetRuntime:
                 "id": self.device_id,
                 "name": self.name,
                 "role": self.role,
-                "url": f"http://{self.ip}:{self.port}",
+                "url": f"http://{self._bind_ip}:{self.port}",
                 "ip": self.ip,
             }
             engine_url = self.engine_url
@@ -656,7 +709,9 @@ class TargetRuntime:
             else:
                 idx = min(max(self._failure_streak - 1, 0), len(BACKOFF_SCHEDULE_SECONDS) - 1)
                 delay = BACKOFF_SCHEDULE_SECONDS[idx]
-            if self._stop_event.wait(delay):
+            self._hb_wakeup.wait(delay)
+            self._hb_wakeup.clear()
+            if self._stop_event.is_set():
                 break
 
     def _announce_loop(self) -> None:
@@ -670,7 +725,7 @@ class TargetRuntime:
                     "id": self.device_id,
                     "name": self.name,
                     "role": self.role,
-                    "url": f"http://{self.ip}:{self.port}",
+                    "url": f"http://{self._bind_ip}:{self.port}",
                     "ip": self.ip,
                 }).encode("utf-8")
                 try:
@@ -704,6 +759,7 @@ class TargetRuntime:
 
     def stop_heartbeat(self) -> None:
         self._stop_event.set()
+        self._hb_wakeup.set()
         if self._hb_thread and self._hb_thread.is_alive():
             self._hb_thread.join(timeout=2.0)
         if self._announce_thread and self._announce_thread.is_alive():
@@ -771,7 +827,10 @@ async def unhandled_exception_handler(_request: Request, _exc: Exception) -> JSO
 
 
 @app.get("/", response_class=HTMLResponse)
-def index() -> HTMLResponse:
+def index(request: Request) -> HTMLResponse:
+    rt = get_runtime()
+    client_ip = request.client.host if request.client else ""
+    rt.observe_viewer(client_ip, request.headers.get("user-agent", ""))
     if not STATIC_INDEX_PATH.exists():
         return HTMLResponse("<h1>Target UI missing</h1>", status_code=500)
     html = STATIC_INDEX_PATH.read_text(encoding="utf-8")
@@ -860,9 +919,18 @@ def api_test_engine() -> dict[str, Any]:
     return {"ok": bool(doc.get("connected")), "doctor": doc}
 
 
+@app.post("/api/identity")
+def api_set_identity(req: IdentityUpdateRequest) -> dict[str, Any]:
+    rt = get_runtime()
+    res = rt.set_identity(req.name, req.role, req.ip)
+    return {"ok": True, **res}
+
+
 @app.get("/events")
 async def events(request: Request) -> StreamingResponse:
     rt = get_runtime()
+    client_ip = request.client.host if request.client else ""
+    rt.observe_viewer(client_ip, request.headers.get("user-agent", ""))
 
     async def event_stream():
         last_version = -1
@@ -959,6 +1027,7 @@ def main() -> None:
     if lan_ip and not is_loopback_host(lan_ip) and lan_ip not in all_lan_ips:
         all_lan_ips.insert(0, lan_ip)
 
+    explicit_name = args.name != f"PC-{socket.gethostname()}"
     runtime = TargetRuntime(
         engine_url=engine_url,
         name=args.name,
@@ -969,6 +1038,7 @@ def main() -> None:
         proxy=args.proxy,
         announce=args.announce,
         announce_port=args.announce_port,
+        explicit_identity=bool(args.id or explicit_name),
     )
 
     doc = runtime.preflight_check()

@@ -1648,7 +1648,7 @@
 
           const left = document.createElement("span");
           left.className = "mono";
-          left.textContent = `${item.id || item.name} (${item.role || "workstation"})`;
+          left.textContent = `${item.name || item.id} (${item.role || "workstation"})`;
 
           const right = document.createElement("span");
           right.className = "mono";
@@ -2016,7 +2016,7 @@
             ctx.fillText(isolated ? "ISOLATED" : "TARGET", tgt.x, tgt.y + 3);
             ctx.fillStyle = "#9898b8";
             ctx.font = "10px ui-monospace, monospace";
-            ctx.fillText(tgtInfo.ip || tgtInfo.name || "Device B", tgt.x, tgt.y + 47);
+            ctx.fillText(tgtInfo.name || tgtInfo.ip || "Device B", tgt.x, tgt.y + 47);
 
             ctx.restore();
           }

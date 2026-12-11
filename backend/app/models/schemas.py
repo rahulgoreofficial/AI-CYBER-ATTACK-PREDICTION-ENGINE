@@ -37,6 +37,7 @@ class DeviceNode(BaseModel):
     virtual: Optional[bool] = Field(None, description="True if node is a virtual synthetic asset")
     sim_state: Optional[str] = Field(None, description="Live simulation node state")
     online: Optional[bool] = Field(None, description="Whether endpoint heartbeat is active")
+    ip_address: Optional[str] = Field(None, description="Optional IPv4 address for LAN/live overlay matching")
 
 
 class NetworkEdge(BaseModel):
@@ -73,6 +74,7 @@ class RiskEntry(BaseModel):
     dynamic_risk_score: float
     risk_rank: int
     risk_level: str = Field("", description="Derived: critical/high/medium/low")
+    sim_state: Optional[str] = Field(default=None, description="Live simulation state if actively targeted/contained")
 
 
 class RiskResponse(BaseModel):

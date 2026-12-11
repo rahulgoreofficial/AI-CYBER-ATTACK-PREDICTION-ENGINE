@@ -21,6 +21,16 @@ if %ERRORLEVEL%==0 (
     exit /b 0
 )
 
+if exist "%LOCALAPPDATA%\Python\bin\pythonw.exe" (
+    start "" "%LOCALAPPDATA%\Python\bin\pythonw.exe" "%~dp0launcher.py" %*
+    exit /b 0
+)
+
+if exist "%LOCALAPPDATA%\Python\bin\python.exe" (
+    start "" "%LOCALAPPDATA%\Python\bin\python.exe" "%~dp0launcher.py" %*
+    exit /b 0
+)
+
 echo [CyberShield AI] Could not locate Python virtual environment at "%PY%".
 echo Please create venv and install requirements first.
 pause

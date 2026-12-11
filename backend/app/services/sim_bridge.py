@@ -1710,12 +1710,16 @@ class SimBridge:
         self._latest_incident_properties = dict(props)
         self._known_sources.add(src)
 
+        dst_meta = self._devices.get(dst, {})
         alert = {
             "ts": now_wall,
             "pattern": pattern,
             "effective_pattern": effective_pattern,
             "src_ip": src,
             "victim": dst,
+            "victim_name": str(dst_meta.get("name") or dst),
+            "victim_ip": str(dst_meta.get("ip") or ""),
+            "victim_role": str(dst_meta.get("role") or "workstation"),
             "dst_id": dst,
             "distinct_ports": len(ports),
             "ports": sorted(ports),
@@ -2173,10 +2177,11 @@ class SimBridge:
             st = self.get_state_locked()
             nodes = []
             for d in st["devices"]:
-                ep_title = d["id"] if d["name"] == d["id"] else f"{d['name']} ({d['id']})"
+                ep_title = d["name"] or d["id"]
                 nodes.append({
                     "id": d["id"],
                     "name": d["name"],
+                    "ip_address": d.get("ip", ""),
                     "type": d["role"] if d["role"] != "web_server" else "server",
                     "department": "Virtual Lab Asset (synthetic)" if d["virtual"] else f"Monitored Endpoint ({d['ip']})",
                     "vlan": "VLAN-SIM-LAB",

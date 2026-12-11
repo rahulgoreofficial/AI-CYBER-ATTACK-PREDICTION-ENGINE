@@ -1250,9 +1250,10 @@ class AttackerRuntime:
             self._ingest_times.clear()
             self._hit_times.clear()
 
+            tgt_label = target_info.get("name") or target_info["device_id"]
             self._append_log_locked(
                 "info",
-                f"[init] Handshake verified: {target_info['device_id']} ({target_info['ip']}, role={target_info['role']})",
+                f"[init] Handshake verified: {tgt_label} ({target_info['ip']}, role={target_info['role']})",
             )
             self._append_log_locked(
                 "info",
@@ -1715,9 +1716,10 @@ class AttackerRuntime:
                             self._phases[hop_idx]["total"] = len(hop_steps)
                             self._phases[hop_idx]["done"] = 0
                             self._phases[hop_idx]["progress"] = 0.0
+                            hop_label = cur_target.get("name") or cur_id
                             self._append_log_locked(
                                 "info",
-                                f"[hop {hop_idx + 1}/{len(planned_route)}] Active target -> {cur_id} ({cur_target['ip']}, {cur_target['role']})",
+                                f"[hop {hop_idx + 1}/{len(planned_route)}] Active target -> {hop_label} ({cur_target['ip']}, {cur_target['role']})",
                             )
 
                     seq_counter += 1

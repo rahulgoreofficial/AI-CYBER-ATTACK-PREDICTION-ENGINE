@@ -70,7 +70,12 @@ export default function App() {
               <span>
                 ALERT: anomalous activity detected ({openIncident.effective_pattern || openIncident.pattern}) — Source{' '}
                 <span className="font-mono">{openIncident.src_ip}</span> →{' '}
-                <span className="font-mono">{openIncident.victim}</span>
+                <span className="font-mono">
+                  {openIncident.victim_name || openIncident.victim}
+                  {openIncident.victim_ip && !String(openIncident.victim_name || '').includes(openIncident.victim_ip)
+                    ? ` (${openIncident.victim_ip})`
+                    : ''}
+                </span>
               </span>
               <span className="sim-source-notice">Source: synthetic lab telemetry</span>
             </div>
@@ -146,6 +151,7 @@ export default function App() {
               simState={simState}
               wsStatus={wsStatus}
               lastLanEvent={lastLanEvent}
+              onOpenLiveIncident={() => setActiveSection('live-incident')}
             />
           )}
         </div>

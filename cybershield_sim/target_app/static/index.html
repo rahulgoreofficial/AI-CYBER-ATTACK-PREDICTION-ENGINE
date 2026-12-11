@@ -883,6 +883,7 @@
         <span class="chip"><span class="dot green" id="engineDot"></span><span id="engineStatusText">Engine: checking…</span></span>
         <span class="chip mono" id="ipChip">IP: —</span>
         <span class="chip mono" id="roleChip">Role: —</span>
+        <button type="button" class="btn btn-small" id="renameQuickBtn" style="padding:3px 9px;font-size:0.72rem;" title="Edit displayed device name & role">✎ Identity</button>
         <span class="chip mono" id="uptimeChip">Uptime: 00:00:00</span>
       </div>
     </header>
@@ -1126,6 +1127,22 @@
       <span>Device ID</span>
       <span class="mono" style="font-size:0.75rem;color:var(--text-dim);" id="cfgDeviceId">—</span>
     </div>
+    <div style="display:flex;flex-direction:column;gap:6px;padding:6px 0;border-top:1px solid var(--border);border-bottom:1px solid var(--border);">
+      <span class="label-caps">Display Identity</span>
+      <input type="text" id="identityNameInput" placeholder="e.g. Mobile Device (192.168.7.5)" style="width:100%;padding:6px 8px;border-radius:7px;border:1px solid var(--border);background:rgba(11,11,20,0.85);color:var(--text);font-size:0.8rem;" />
+      <div style="display:flex;gap:6px;">
+        <select id="identityRoleSelect" style="flex:1;padding:6px 8px;border-radius:7px;border:1px solid var(--border);background:rgba(11,11,20,0.85);color:var(--text);font-size:0.8rem;">
+          <option value="mobile">mobile</option>
+          <option value="workstation">workstation</option>
+          <option value="server">server</option>
+          <option value="web_server">web_server</option>
+          <option value="database">database</option>
+          <option value="iot">iot</option>
+        </select>
+        <button type="button" class="btn btn-small" id="saveIdentityBtn">Save</button>
+      </div>
+      <span id="identitySaveMsg" style="font-size:0.72rem;color:var(--muted);"></span>
+    </div>
     <div style="font-size:0.75rem;color:var(--muted);">
       Simulation display only. Esc collapses active overlays or closes this panel.
     </div>
@@ -1273,6 +1290,11 @@
         docErrorReason: el("docErrorReason"),
         docErrorHint: el("docErrorHint"),
         testConnBtn: el("testConnBtn"),
+        identityNameInput: el("identityNameInput"),
+        identityRoleSelect: el("identityRoleSelect"),
+        saveIdentityBtn: el("saveIdentityBtn"),
+        identitySaveMsg: el("identitySaveMsg"),
+        renameQuickBtn: el("renameQuickBtn"),
       };
 
       function fmtDuration(sec) {
@@ -1536,8 +1558,14 @@
         dom.ipChip.textContent = `IP: ${data.ip || "—"}`;
         dom.roleChip.textContent = `Role: ${data.role || "—"}`;
         dom.uptimeChip.textContent = `Uptime: ${fmtUptime(data.uptime_seconds)}`;
-        dom.deviceIdLabel.textContent = `id: ${data.device_id || "—"}`;
+        dom.deviceIdLabel.textContent = `${data.name || "Target"} (${data.device_id || "—"})`;
         dom.cfgDeviceId.textContent = data.device_id || "—";
+        if (dom.identityNameInput && document.activeElement !== dom.identityNameInput) {
+          dom.identityNameInput.value = data.name || data.device_id || "";
+        }
+        if (dom.identityRoleSelect && document.activeElement !== dom.identityRoleSelect && data.role) {
+          dom.identityRoleSelect.value = data.role;
+        }
         dom.cfgEngineUrl.textContent = data.engine_url || "—";
 
         // Engine connection badge
@@ -1899,6 +1927,34 @@
       el("settingsBtn").addEventListener("click", () => {
         dom.settingsDrawer.classList.toggle("open");
       });
+      if (dom.renameQuickBtn) {
+        dom.renameQuickBtn.addEventListener("click", () => {
+          dom.settingsDrawer.classList.add("open");
+          if (dom.identityNameInput) dom.identityNameInput.focus();
+        });
+      }
+      if (dom.saveIdentityBtn) {
+        dom.saveIdentityBtn.addEventListener("click", async () => {
+          const nameVal = (dom.identityNameInput?.value || "").trim();
+          const roleVal = dom.identityRoleSelect?.value || "mobile";
+          if (!nameVal) return;
+          dom.saveIdentityBtn.disabled = true;
+          try {
+            await fetchWithTimeout("/api/identity", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ name: nameVal, role: roleVal }),
+            });
+            if (dom.identitySaveMsg) dom.identitySaveMsg.textContent = `Saved: ${nameVal} (${roleVal})`;
+            const st = await fetchWithTimeout("/status", { headers: { "X-Target-UI": "1" } });
+            handleStatus(st);
+          } catch (err) {
+            if (dom.identitySaveMsg) dom.identitySaveMsg.textContent = err?.message || "Save failed";
+          } finally {
+            dom.saveIdentityBtn.disabled = false;
+          }
+        });
+      }
       el("closeSettingsBtn").addEventListener("click", () => {
         dom.settingsDrawer.classList.remove("open");
       });

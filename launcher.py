@@ -355,6 +355,11 @@ class LauncherController:
             str(self.backend_port),
         ]
         self._emit_log("system", f"Starting Backend on 0.0.0.0:{self.backend_port} ...")
+        if os.name == "nt" and VENV_PYTHON.exists():
+            self._emit_log(
+                "system",
+                f"LAN/Mobile Tip: if other devices time out on :{self.target_port}/:{self.backend_port}, allow TCP 8000,5173,9001,9002 in Windows Firewall ('Copy Firewall Rule').",
+            )
         if self._spawn_process("backend", cmd, PROJECT_ROOT):
             self._monitor_readiness("backend", url, check_json_healthy=True)
 
@@ -393,6 +398,15 @@ class LauncherController:
         self.start_backend()
         self.start_frontend()
 
+    def start_full_lab(self) -> None:
+        """Start Backend + Frontend + Endpoint (:9001) + Generator (:9002) in one click."""
+        self.start_stack()
+        for kind in ("target", "attacker"):
+            with self._lock:
+                cur = self._status.get(kind)
+            if cur not in ("starting", "online"):
+                self.toggle_sim_companion(kind)
+
     def toggle_sim_companion(self, kind: str) -> None:
         """Start or stop optional local demo endpoint (:9001) or generator (:9002)."""
         if kind not in ("target", "attacker"):
@@ -406,26 +420,52 @@ class LauncherController:
             if not TARGET_SCRIPT.exists():
                 self._emit_log("system", f"Missing {TARGET_SCRIPT}")
                 return
+            url = f"http://127.0.0.1:{self.target_port}/status"
+            if is_port_in_use(self.target_port):
+                ok, _ = probe_http(url, timeout=1.0)
+                if ok:
+                    with self._lock:
+                        self._external["target"] = True
+                        self._status["target"] = "online"
+                    self._emit_log("system", f"Attached to already-running Endpoint on :{self.target_port}.")
+                    return
+                with self._lock:
+                    self._status["target"] = "error"
+                self._emit_log("system", f"Port {self.target_port} is already occupied by another process.")
+                return
+            # Leave --id/--name unset so target.py auto-identifies host or mobile LAN viewers dynamically.
             cmd = [
                 self.python_exe,
                 str(TARGET_SCRIPT),
                 "--engine",
                 f"http://{self.lan_ip}:{self.backend_port}",
-                "--id",
-                "PC-DEMO-01",
-                "--name",
-                "PC-DEMO-01",
                 "--host",
                 "0.0.0.0",
                 "--port",
                 str(self.target_port),
             ]
-            self._emit_log("system", f"Starting Demo Endpoint on :{self.target_port} ...")
+            self._emit_log(
+                "system",
+                f"Starting Demo Endpoint on :{self.target_port} (Mobile/LAN URL: http://{self.lan_ip}:{self.target_port}) ...",
+            )
             if self._spawn_process("target", cmd, PROJECT_ROOT):
-                self._monitor_readiness("target", f"http://127.0.0.1:{self.target_port}/status", check_json_healthy=False)
+                self._monitor_readiness("target", url, check_json_healthy=False)
         else:
             if not ATTACKER_SCRIPT.exists():
                 self._emit_log("system", f"Missing {ATTACKER_SCRIPT}")
+                return
+            url = f"http://127.0.0.1:{self.attacker_port}/api/state"
+            if is_port_in_use(self.attacker_port):
+                ok, _ = probe_http(url, timeout=1.0)
+                if ok:
+                    with self._lock:
+                        self._external["attacker"] = True
+                        self._status["attacker"] = "online"
+                    self._emit_log("system", f"Attached to already-running Generator on :{self.attacker_port}.")
+                    return
+                with self._lock:
+                    self._status["attacker"] = "error"
+                self._emit_log("system", f"Port {self.attacker_port} is already occupied by another process.")
                 return
             cmd = [
                 self.python_exe,
@@ -441,7 +481,7 @@ class LauncherController:
             ]
             self._emit_log("system", f"Starting Demo Generator on :{self.attacker_port} ...")
             if self._spawn_process("attacker", cmd, PROJECT_ROOT):
-                self._monitor_readiness("attacker", f"http://127.0.0.1:{self.attacker_port}/api/state", check_json_healthy=False)
+                self._monitor_readiness("attacker", url, check_json_healthy=False)
 
     def stop_service(self, name: str) -> None:
         with self._lock:
@@ -501,23 +541,25 @@ class LauncherApp:
         controller: LauncherController,
         auto_start: bool = True,
         auto_open_browser: bool = True,
+        with_lab: bool = False,
     ) -> None:
         self.ctrl = controller
         self.auto_open_browser = auto_open_browser
+        self.with_lab = with_lab
         self._browser_opened_this_run = False
         self._closing = False
         self._log_buffers: dict[str, deque[str]] = {
             "backend": deque(maxlen=LOG_MAX_LINES),
             "frontend": deque(maxlen=LOG_MAX_LINES),
-            "system": deque(maxlen=LOG_MAX_LINES),
             "target": deque(maxlen=LOG_MAX_LINES),
             "attacker": deque(maxlen=LOG_MAX_LINES),
+            "system": deque(maxlen=LOG_MAX_LINES),
         }
 
         self.root = tk.Tk()
         self.root.title("CyberShield AI — Unified Stack Launcher")
-        self.root.geometry("940x640")
-        self.root.minsize(780, 520)
+        self.root.geometry("980x660")
+        self.root.minsize(820, 540)
         self.root.configure(bg=self.BG)
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
@@ -528,7 +570,7 @@ class LauncherApp:
         self._poll_loop()
 
         if auto_start:
-            self.root.after(120, self._handle_start)
+            self.root.after(120, self._handle_start_full_lab if with_lab else self._handle_start)
 
     def _build_ui(self) -> None:
         pad = {"padx": 16, "pady": 8}
@@ -589,6 +631,9 @@ class LauncherApp:
         self._start_btn = self._make_btn(btn_row, "▶ Start Backend + Frontend", self.PURPLE, self._handle_start)
         self._start_btn.pack(side="left", padx=(0, 8))
 
+        self._full_lab_btn = self._make_btn(btn_row, "⚡ Start All 4 (Demo Lab)", self.AMBER, self._handle_start_full_lab)
+        self._full_lab_btn.pack(side="left", padx=(0, 8))
+
         self._open_btn = self._make_btn(btn_row, "🌐 Open Dashboard", self.GREEN, self._open_dashboard)
         self._open_btn.pack(side="left", padx=(0, 8))
 
@@ -608,7 +653,7 @@ class LauncherApp:
         sim_bar = tk.Frame(ctrl_bar, bg=self.CARD)
         sim_bar.pack(fill="x", padx=12, pady=(0, 10))
         tk.Label(
-            sim_bar, text="OPTIONAL 1-PC LAB SIMULATOR:", bg=self.CARD, fg=self.MUTED,
+            sim_bar, text="3-DEVICE LAB:", bg=self.CARD, fg=self.MUTED,
             font=("Segoe UI", 8, "bold"),
         ).pack(side="left", padx=(0, 8))
         self._tgt_btn = self._make_btn(
@@ -619,7 +664,11 @@ class LauncherApp:
         self._make_btn(
             sim_bar, f"Open :{self.ctrl.target_port}", self.CARD_ALT,
             self._open_target_ui,
-        ).pack(side="left", padx=(0, 10))
+        ).pack(side="left", padx=(0, 4))
+        self._make_btn(
+            sim_bar, "Copy Mobile URL", self.CARD_ALT,
+            lambda: self._copy_text(f"http://{self.ctrl.lan_ip}:{self.ctrl.target_port}", "Mobile Target URL"),
+        ).pack(side="left", padx=(0, 8))
         self._atk_btn = self._make_btn(
             sim_bar, f"Start Generator (:{self.ctrl.attacker_port})", self.CARD_ALT,
             lambda: self.ctrl.toggle_sim_companion("attacker"),
@@ -629,6 +678,15 @@ class LauncherApp:
             sim_bar, f"Open :{self.ctrl.attacker_port}", self.CARD_ALT,
             self._open_attacker_ui,
         ).pack(side="left", padx=(0, 6))
+        if os.name == "nt":
+            fw_cmd = (
+                "New-NetFirewallRule -DisplayName 'CyberShield AI Lab' -Direction Inbound "
+                "-Protocol TCP -LocalPort 8000,5173,9001,9002 -Action Allow -Profile Any"
+            )
+            self._make_btn(
+                sim_bar, "Copy Firewall Rule", self.CARD_ALT,
+                lambda: self._copy_text(fw_cmd, "Windows Firewall command (run in Admin PowerShell)"),
+            ).pack(side="right", padx=(6, 0))
 
         # Log Console Area
         log_frame = tk.Frame(self.root, bg=self.CARD, highlightbackground=self.BORDER, highlightthickness=1)
@@ -641,6 +699,8 @@ class LauncherApp:
         for key, label in (
             ("backend", "Backend Logs"),
             ("frontend", "Frontend Logs"),
+            ("target", "Endpoint (:9001)"),
+            ("attacker", "Generator (:9002)"),
             ("system", "Launcher Events"),
         ):
             b = tk.Button(
@@ -760,6 +820,10 @@ class LauncherApp:
         self._browser_opened_this_run = False
         self.ctrl.start_stack()
 
+    def _handle_start_full_lab(self) -> None:
+        self._browser_opened_this_run = False
+        self.ctrl.start_full_lab()
+
     def _handle_stop(self) -> None:
         self._browser_opened_this_run = False
         threading.Thread(target=self.ctrl.stop_all, daemon=True).start()
@@ -769,7 +833,10 @@ class LauncherApp:
             self._browser_opened_this_run = False
             self.ctrl.stop_all()
             time.sleep(0.3)
-            self.ctrl.start_stack()
+            if self.with_lab:
+                self.ctrl.start_full_lab()
+            else:
+                self.ctrl.start_stack()
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -777,10 +844,10 @@ class LauncherApp:
         webbrowser.open(f"http://localhost:{self.ctrl.frontend_port}")
 
     def _open_target_ui(self) -> None:
-        webbrowser.open(f"http://127.0.0.1:{self.ctrl.target_port}")
+        webbrowser.open(f"http://{self.ctrl.lan_ip}:{self.ctrl.target_port}")
 
     def _open_attacker_ui(self) -> None:
-        webbrowser.open(f"http://127.0.0.1:{self.ctrl.attacker_port}")
+        webbrowser.open(f"http://{self.ctrl.lan_ip}:{self.ctrl.attacker_port}")
 
     def _update_badge(self, dot: tk.Canvas, lbl: tk.Label, state: str, port: int) -> None:
         colors = {
@@ -859,6 +926,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--backend-port", type=int, default=8000, help="Backend port (default 8000)")
     parser.add_argument("--frontend-port", type=int, default=5173, help="Frontend port (default 5173)")
     parser.add_argument("--no-autostart", action="store_true", help="Open launcher without auto-starting stack")
+    parser.add_argument("--with-lab", action="store_true", help="Auto-start full 4-app lab stack (Engine, UI, Endpoint, Generator)")
     parser.add_argument("--no-browser", action="store_true", help="Do not auto-open browser window when ready")
     parser.add_argument("--preview", action="store_true", help="Serve built frontend/dist via Vite preview instead of dev")
     parser.add_argument("--ui-smoke", action="store_true", help="Initialize GUI, verify widgets briefly, and exit")
@@ -883,6 +951,7 @@ def main() -> None:
         ctrl,
         auto_start=not args.no_autostart,
         auto_open_browser=not args.no_browser,
+        with_lab=bool(args.with_lab),
     )
     ui.run()
 
