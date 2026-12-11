@@ -1,0 +1,88 @@
+{
+  "description": "Virtual lab assets and configurable edge proximity weights for the CyberShield AI 3-device live simulation graph.",
+  "default_edge_weight": 0.5,
+  "virtual_assets": [
+    {
+      "id": "WEB-SERVER-01",
+      "name": "WEB-SERVER-01",
+      "role": "web_server",
+      "criticality": 0.80,
+      "vulnerability": 0.55,
+      "open_ports": [80, 443, 8080],
+      "os": "Linux (Virtual)"
+    },
+    {
+      "id": "DB-SERVER-01",
+      "name": "DB-SERVER-01",
+      "role": "database",
+      "criticality": 0.95,
+      "vulnerability": 0.40,
+      "open_ports": [5432, 3306],
+      "os": "Linux (Virtual)"
+    },
+    {
+      "id": "FILE-SERVER-01",
+      "name": "FILE-SERVER-01",
+      "role": "server",
+      "criticality": 0.70,
+      "vulnerability": 0.50,
+      "open_ports": [445, 22],
+      "os": "Linux (Virtual)"
+    },
+    {
+      "id": "ROUTER-01",
+      "name": "ROUTER-01",
+      "role": "router",
+      "criticality": 0.90,
+      "vulnerability": 0.35,
+      "open_ports": [22, 161],
+      "os": "RouterOS (Virtual)"
+    },
+    {
+      "id": "WORKSTATION-07",
+      "name": "WORKSTATION-07",
+      "role": "workstation",
+      "criticality": 0.30,
+      "vulnerability": 0.45,
+      "open_ports": [135, 3389],
+      "os": "Windows (Virtual)"
+    }
+  ],
+  "edges": [
+    {"source": "ROUTER-01", "target": "WEB-SERVER-01", "weight": 0.70, "connection_type": "trunk"},
+    {"source": "ROUTER-01", "target": "DB-SERVER-01", "weight": 0.55, "connection_type": "fiber"},
+    {"source": "ROUTER-01", "target": "FILE-SERVER-01", "weight": 0.60, "connection_type": "ethernet"},
+    {"source": "ROUTER-01", "target": "WORKSTATION-07", "weight": 0.72, "connection_type": "wifi"},
+    {"source": "WEB-SERVER-01", "target": "DB-SERVER-01", "weight": 0.90, "connection_type": "fiber"},
+    {"source": "WEB-SERVER-01", "target": "FILE-SERVER-01", "weight": 0.60, "connection_type": "ethernet"},
+    {"source": "WORKSTATION-07", "target": "FILE-SERVER-01", "weight": 0.75, "connection_type": "ethernet"}
+  ],
+  "role_attachments": {
+    "workstation": [
+      {"target": "ROUTER-01", "weight": 0.75},
+      {"target": "FILE-SERVER-01", "weight": 0.68},
+      {"target": "WEB-SERVER-01", "weight": 0.62}
+    ],
+    "server": [
+      {"target": "ROUTER-01", "weight": 0.78},
+      {"target": "DB-SERVER-01", "weight": 0.85},
+      {"target": "WEB-SERVER-01", "weight": 0.72}
+    ],
+    "web_server": [
+      {"target": "ROUTER-01", "weight": 0.80},
+      {"target": "DB-SERVER-01", "weight": 0.88}
+    ],
+    "database": [
+      {"target": "ROUTER-01", "weight": 0.70},
+      {"target": "WEB-SERVER-01", "weight": 0.85}
+    ],
+    "iot": [
+      {"target": "ROUTER-01", "weight": 0.65},
+      {"target": "WORKSTATION-07", "weight": 0.55}
+    ],
+    "mobile": [
+      {"target": "ROUTER-01", "weight": 0.60},
+      {"target": "WEB-SERVER-01", "weight": 0.50}
+    ]
+  }
+}

@@ -7,13 +7,28 @@ import axios from 'axios';
 
 const isBrowser = typeof window !== 'undefined';
 const host = isBrowser && window.location.hostname ? window.location.hostname : 'localhost';
-const API_BASE = `http://${host}:8000`;
-const WS_BASE = `ws://${host}:8000`;
+const envApiBase = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_API_BASE) || '';
+const overrideApiBase = (isBrowser && window.__CYBERSHIELD_API_BASE__) || envApiBase;
+const API_BASE = overrideApiBase ? overrideApiBase.replace(/\/+$/, '') : `http://${host}:8000`;
+const WS_BASE = API_BASE.replace(/^http(s?):/, 'ws$1:');
 
 const api = axios.create({
   baseURL: API_BASE,
   timeout: 15000,
   headers: { 'Content-Type': 'application/json' },
+});
+
+api.interceptors.request.use((config) => {
+  try {
+    const tok = isBrowser ? window.localStorage.getItem('cybershield_lab_token') : null;
+    if (tok && tok.trim()) {
+      config.headers = config.headers || {};
+      config.headers['X-CyberShield-Lab-Token'] = tok.trim();
+    }
+  } catch {
+    // ignore storage errors in restricted contexts
+  }
+  return config;
 });
 
 // ── Network ──────────────────────────────────────────────────────────────────
@@ -59,27 +74,30 @@ export async function fetchEvaluation() {
 
 // ── Explanation ──────────────────────────────────────────────────────────────
 
-export async function fetchExplanation(deviceId, windowId) {
+export async function fetchExplanation(deviceId, windowId, source = null) {
   const params = {};
   if (windowId != null) params.window_id = windowId;
+  if (source != null) params.source = source;
   const { data } = await api.get(`/api/explanation/${encodeURIComponent(deviceId)}`, { params });
   return data;
 }
 
 // ── Recommendations ──────────────────────────────────────────────────────────
 
-export async function fetchRecommendations(deviceId, windowId) {
+export async function fetchRecommendations(deviceId, windowId, source = null) {
   const params = {};
   if (windowId != null) params.window_id = windowId;
+  if (source != null) params.source = source;
   const { data } = await api.get(`/api/recommendations/${encodeURIComponent(deviceId)}`, { params });
   return data;
 }
 
 // ── Attack Path ──────────────────────────────────────────────────────────────
 
-export async function fetchAttackPath(deviceId, windowId) {
+export async function fetchAttackPath(deviceId, windowId, source = null) {
   const params = {};
   if (windowId != null) params.window_id = windowId;
+  if (source != null) params.source = source;
   const { data } = await api.get(`/api/attack-path/${encodeURIComponent(deviceId)}`, { params });
   return data;
 }
@@ -115,6 +133,65 @@ export async function fetchLanDevices() {
 export async function fetchHealth() {
   const { data } = await api.get('/health');
   return data;
+}
+
+// ── Live Simulation (/sim/*) ─────────────────────────────────────────────────
+
+export async function fetchSimState() {
+  const { data } = await api.get('/sim/state', { timeout: 4000 });
+  return data;
+}
+
+export async function pingSimEngine() {
+  const { data } = await api.get('/sim/ping', { timeout: 3000 });
+  return data;
+}
+
+export async function fetchSimRoster() {
+  const { data } = await api.get('/sim/lab/roster', { timeout: 3000 });
+  return data;
+}
+
+export async function updateSimConfig(config) {
+  const { data } = await api.post('/sim/config', config, { timeout: 4000 });
+  return data;
+}
+
+export async function isolateSimDevice(deviceId) {
+  const { data } = await api.post(`/sim/isolate/${encodeURIComponent(deviceId)}`, {}, { timeout: 4000 });
+  return data;
+}
+
+export async function restoreSimDevice(deviceId) {
+  const { data } = await api.post(`/sim/restore/${encodeURIComponent(deviceId)}`, {}, { timeout: 4000 });
+  return data;
+}
+
+export async function restoreAllSim() {
+  const { data } = await api.post('/sim/restore-all', {}, { timeout: 4000 });
+  return data;
+}
+
+export async function resetSimLab() {
+  const { data } = await api.post('/sim/reset', {}, { timeout: 4000 });
+  return data;
+}
+
+export async function verifySimDevice(deviceId) {
+  const { data } = await api.post(`/sim/verify/${encodeURIComponent(deviceId)}`, {}, { timeout: 5000 });
+  return data;
+}
+
+export function getSimAuditCsvUrl() {
+  return `${API_BASE}/sim/export/audit.csv`;
+}
+
+export function getSimIncidentsJsonUrl() {
+  return `${API_BASE}/sim/export/incidents.json`;
+}
+
+export function getSimDatasetCardUrl() {
+  return `${API_BASE}/sim/dataset-card`;
 }
 
 
@@ -168,7 +245,7 @@ export function createNetworkWebSocket(onMessage, onStatusChange) {
         }
       };
 
-      ws.onclose = (event) => {
+      ws.onclose = (_event) => {
         updateStatus('disconnected');
         if (!intentionallyClosed) {
           // Auto-reconnect with exponential backoff

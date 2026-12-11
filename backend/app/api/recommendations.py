@@ -23,6 +23,7 @@ _engine = RecommendationEngine()
 async def get_recommendations(
     device_id: str = Path(..., description="Device ID, e.g. WEB-SERVER-01"),
     window_id: Optional[int] = Query(None, description="Time window ID (default: latest)"),
+    source: Optional[str] = Query(None, description="Optional source hint ('lan', 'campus', 'sim')"),
 ):
     """
     Get defensive action recommendations for a device.
@@ -32,6 +33,13 @@ async def get_recommendations(
     SHAP feature explanations, and device metadata.
     """
     store = get_data_store()
+    from backend.app.services.sim_bridge import get_sim_bridge
+    bridge = get_sim_bridge()
+
+    if source == "sim" or (bridge.has_device(device_id) and device_id not in store.device_map):
+        return bridge.get_lab_recommendations(device_id)
+
+    device_info = store.get_device_info(device_id)
 
     # Check if this is a real physical LAN device
     if any(k in device_id for k in ["192.168", "HOST", "LAN", "Router", "Gateway", "Phone", "Smart", "Peer", "Client"]) or device_info is None:

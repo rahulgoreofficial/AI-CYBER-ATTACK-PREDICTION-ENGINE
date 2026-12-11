@@ -23,6 +23,7 @@ env/
 data/raw/
 data/processed/*.csv
 data/processed/*.parquet
+data/campaigns_v1/*.jsonl
 
 # ---- Trained Models (<2MB total - tracked for live API inference) ----
 # models/*.pkl
@@ -71,4 +72,10 @@ logs/
 *.bak
 *.tmp
 *.temp
+~$*
+data/*.db
+data/*.db-shm
+data/*.db-wal
 start guide.txt
+cybershield_sim/**/.attacker_settings.json
+cybershield_sim/**/.target_settings.json

@@ -1,0 +1,46 @@
+# CyberShield AI — Offline Campaign Simulator Configuration (Stage S3)
+generator_version: "1.0.0"
+seed: 20260410
+num_campaigns: 5000
+output_dir: "data/campaigns_v1"
+
+topologies:
+  num_topologies: 48
+  min_nodes: 8
+  max_nodes: 60
+  families:
+    - tiered_enterprise
+    - barabasi_albert
+    - small_world
+    - erdos_renyi
+
+policies:
+  weights:
+    vuln_greedy: 0.25
+    proximity_first: 0.22
+    crit_seeking: 0.23
+    mixture: 0.15
+    uniform_random: 0.15
+
+dynamics:
+  min_hops: 3
+  max_hops: 6
+  tempos:
+    - slow
+    - normal
+    - aggressive
+  stealth_range: [0.20, 0.90]
+  pre_hop_probe_prob: 0.72
+  decoy_bursts_per_campaign: [1, 3]
+  background_events_per_campaign: [2, 5]
+
+detector_guardrails:
+  # Benign decoy traffic MUST remain strictly under live detector thresholds
+  decoy_max_distinct_ports: 4
+  decoy_max_flows_10s: 20
+
+splits:
+  train_frac: 0.70
+  val_frac: 0.15
+  test_frac: 0.15
+  unseen_policy_test: "mixture"

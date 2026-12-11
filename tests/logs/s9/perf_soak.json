@@ -1,0 +1,50 @@
+{
+  "generated_at": 1796925435.3495054,
+  "frontend_60node_fps": {
+    "node_count": 60,
+    "edge_count": 112,
+    "console_errors": [],
+    "frames": 181,
+    "elapsed_ms": 3004.7,
+    "fps": 60.24,
+    "mean_frame_ms": 16.6,
+    "p95_frame_ms": 16.7,
+    "jank_frames_over_33ms": 0
+  },
+  "backend_60node_soak": {
+    "elapsed_wall_s": 25.4,
+    "accelerated_note": "High-density accelerated soak (~25.4s compressing 272 ingest waves / 23 campaigns across 60 nodes)",
+    "waves_executed": 272,
+    "campaigns_simulated": 23,
+    "resets_executed": 4,
+    "heap_start_mb": 0.0,
+    "heap_end_mb": 0.685,
+    "heap_peak_mb": 8.703,
+    "heap_growth_mb": 0.685,
+    "heap_samples_mb": [
+      1.362,
+      1.668,
+      2.768,
+      3.009,
+      3.178,
+      4.377,
+      4.498,
+      4.935,
+      6.242,
+      6.372,
+      6.797,
+      8.128,
+      8.257
+    ],
+    "sqlite_db_size_kb": 920.0,
+    "bounded_collections": {
+      "alerts_len": 0,
+      "audit_len": 300,
+      "telemetry_recent_len": 100,
+      "history_len": 2,
+      "forecast_timeline_len": 0,
+      "campaigns_len": 0,
+      "devices_total": 60
+    }
+  }
+}

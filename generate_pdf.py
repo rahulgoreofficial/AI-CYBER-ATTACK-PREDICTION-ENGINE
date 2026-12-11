@@ -178,7 +178,7 @@ def build_pdf():
     # ── Header Banner ────────────────────────────────────────────────────────
     story.append(Paragraph("AI CYBER ATTACK PREDICTION ENGINE", title_style))
     story.append(Paragraph("System Analysis, Graph Intelligence Architecture & Complete Operational Tutorial", subtitle_style))
-    story.append(Paragraph("<b>Domain:</b> Graph Machine Learning & Proactive Cybersecurity &nbsp;|&nbsp; <b>Framework:</b> PyTorch Geometric, XGBoost, FastAPI, React<br/><b>Institution:</b> VIT — Department of Computer Engineering &nbsp;|&nbsp; <b>Date:</b> August 2026", meta_style))
+    story.append(Paragraph("<b>Domain:</b> Graph Machine Learning & Proactive Cybersecurity &nbsp;|&nbsp; <b>Framework:</b> PyTorch Geometric, XGBoost, FastAPI, React<br/><b>Institution:</b> Vishwakarma Institute of Technology (VIT Pune) — Department of Computer Engineering &nbsp;|&nbsp; <b>Date:</b> August 2026", meta_style))
     story.append(Spacer(1, 10))
     story.append(HRFlowable(width="100%", thickness=1.5, color=ACCENT_RED, spaceAfter=14))
 

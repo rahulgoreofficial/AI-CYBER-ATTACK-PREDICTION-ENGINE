@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   fetchNetwork,
   fetchRisk,
@@ -9,7 +9,6 @@ import {
   fetchAttackPath,
   triggerAnalysis,
   fetchLanDevices,
-  createNetworkWebSocket,
 } from '../services/api';
 
 import NetworkGraph from '../components/NetworkGraph';
@@ -19,21 +18,29 @@ import MetricsPanel from '../components/MetricsPanel';
 import ExplanationPanel from '../components/ExplanationPanel';
 import RecommendationPanel from '../components/RecommendationPanel';
 import AttackPath from '../components/AttackPath';
+import SimIncidentTimeline from '../components/SimIncidentTimeline';
+import CampaignPanel from '../components/CampaignPanel';
+import AttackPropertiesPanel from '../components/AttackPropertiesPanel';
 
 /**
  * Dashboard — Real-time Live SOC Cybersecurity Dashboard.
- * Displays real physical network devices (Wi-Fi/LAN) with live multi-model execution,
- * real-time WebSocket streaming, dynamic risk engine, and instant network toggling.
+ * Supports 3 modes:
+ *   1. 'lan'    — Real Physical Wi-Fi / LAN Devices
+ *   2. 'campus' — Enterprise Simulation (21 Nodes)
+ *   3. 'sim'    — Live Simulation (3-device lab)
  */
 export default function Dashboard({
   selectedDevice,
   onDeviceSelect,
   onDataLoaded,
   activeSection = 'dashboard',
+  networkSource = 'lan',
+  onNetworkSourceChange,
+  simState = null,
+  wsStatus = 'disconnected',
+  lastLanEvent = null,
+  onOpenLiveIncident = null,
 }) {
-  // Network Source Toggle: 'lan' (Real Physical Wi-Fi/LAN Devices) or 'campus' (21-Node Benchmark)
-  const [networkSource, setNetworkSource] = useState('lan');
-
   // Real-time Data state
   const [networkData, setNetworkData] = useState(null);
   const [riskData, setRiskData] = useState(null);
@@ -43,22 +50,17 @@ export default function Dashboard({
   const [recommendations, setRecommendations] = useState(null);
   const [attackPath, setAttackPath] = useState(null);
 
-  // Live Multi-Model & Top-K Config
+  // Live Multi-Model Config
   const [selectedModel, setSelectedModel] = useState('xgboost');
-  const [topK, setTopK] = useState(5);
+  const [topK] = useState(5);
   const [analyzing, setAnalyzing] = useState(false);
-  const [scanResult, setScanResult] = useState(null);
 
   // Real-Time Streaming Controls
   const [autoStream, setAutoStream] = useState(true);
   const [lastSyncTime, setLastSyncTime] = useState(new Date().toLocaleTimeString());
   const [streamCycles, setStreamCycles] = useState(1);
 
-  // WebSocket connection status
-  const [wsStatus, setWsStatus] = useState('disconnected');
-  const wsRef = useRef(null);
-
-  // Device change notifications (toast queue)
+  // Device change notifications (max 3 visible)
   const [notifications, setNotifications] = useState([]);
 
   // Dynamic Risk Engine Weights
@@ -76,34 +78,42 @@ export default function Dashboard({
   const [lanData, setLanData] = useState(null);
   const [loadingLan, setLoadingLan] = useState(false);
 
-  // Loading states
+  // Loading & bottom tab
   const [loadingMain, setLoadingMain] = useState(true);
-  const [loadingDevice, setLoadingDevice] = useState(false);
-
-  // Bottom panel tab
   const [bottomTab, setBottomTab] = useState('risk');
 
-  // Keep a ref to avoid stale closures in polling
   const selectedDeviceRef = useRef(selectedDevice);
   useEffect(() => {
     selectedDeviceRef.current = selectedDevice;
   }, [selectedDevice]);
 
-  // Track previous device count for change detection
-  const prevDeviceCountRef = useRef(0);
+  const simStateRef = useRef(simState);
+  useEffect(() => {
+    simStateRef.current = simState;
+  }, [simState]);
 
-  // Helper to add a notification toast
-  const addNotification = useCallback((type, message) => {
-    const id = Date.now() + Math.random();
-    setNotifications((prev) => [...prev.slice(-4), { id, type, message, time: new Date().toLocaleTimeString() }]);
-    // Auto-remove after 8 seconds
-    setTimeout(() => {
-      setNotifications((prev) => prev.filter((n) => n.id !== id));
-    }, 8000);
+  const prevDeviceCountRef = useRef(0);
+  const toastTimersRef = useRef(new Set());
+
+  useEffect(() => {
+    const timers = toastTimersRef.current;
+    return () => {
+      timers.forEach((t) => clearTimeout(t));
+      timers.clear();
+    };
   }, []);
 
-  // Helper to sync network graph node colors with active risk scores
-  const syncNetworkWithRisk = (netData, riskScores) => {
+  const addNotification = useCallback((type, message) => {
+    const id = Date.now() + Math.random();
+    setNotifications((prev) => [...prev.slice(-2), { id, type, message, time: new Date().toLocaleTimeString() }]);
+    const timer = setTimeout(() => {
+      toastTimersRef.current.delete(timer);
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+    }, 6000);
+    toastTimersRef.current.add(timer);
+  }, []);
+
+  const syncNetworkWithRisk = useCallback((netData, riskScores) => {
     if (!netData?.nodes || !riskScores) return netData;
     const riskMap = {};
     for (const r of riskScores) {
@@ -117,142 +127,263 @@ export default function Dashboard({
           risk_score: r.dynamic_risk_score,
           risk_level: r.risk_level,
           attack_probability: r.attack_probability,
+          ...(r.sim_state !== undefined ? { sim_state: r.sim_state } : {}),
         };
       }
       return node;
     });
     return { ...netData, nodes: updatedNodes };
-  };
+  }, []);
 
-  // ── WebSocket: Real-time Device Events ─────────────────────────────────
-  useEffect(() => {
-    if (networkSource !== 'lan') {
-      // Only use WebSocket for real LAN mode
-      if (wsRef.current) {
-        wsRef.current.close();
-        wsRef.current = null;
+  const overlayLiveSimOnNetwork = useCallback((netData, simSnapshot, sourceMode) => {
+    if (!netData?.nodes || !simSnapshot) return netData;
+    const priority = { isolated: 4, under_attack: 3, predicted: 2, normal: 1 };
+    const byId = {};
+    const byIp = {};
+    const registerEntry = (keyMap, key, entry) => {
+      if (!key) return;
+      const prev = keyMap[key];
+      if (!prev || (priority[entry.state] || 0) >= (priority[prev.state] || 0)) {
+        keyMap[key] = entry;
       }
-      return;
+    };
+
+    for (const d of simSnapshot.devices || []) {
+      if (!d || d.online === false) continue;
+      const entry = {
+        id: d.id,
+        name: d.name || '',
+        ip: d.ip || '',
+        role: d.role || '',
+        state: d.state || 'normal',
+      };
+      registerEntry(byId, d.id, entry);
+      if (d.ip) registerEntry(byIp, d.ip, entry);
     }
 
-    const wsConn = createNetworkWebSocket(
-      // onMessage: handle real-time network events
-      (event) => {
-        if (event.type === 'full_scan' && event.all_devices) {
-          const devices = event.all_devices;
-          const onlineDevices = devices.filter((d) => d.status !== 'offline');
-          const prevCount = prevDeviceCountRef.current;
-
-          // Build network topology from WebSocket data
-          const nodes = [];
-          const edges = [];
-          let gatewayId = null;
-
-          for (const d of onlineDevices) {
-            if (d.device_type === 'router' || (event.gateway && d.ip_address === event.gateway) || (!gatewayId && d.ip_address?.endsWith('.1'))) {
-              gatewayId = d.device_id;
-              break;
-            }
-          }
-          if (!gatewayId && onlineDevices.length > 0) {
-            gatewayId = onlineDevices[0].device_id;
-          }
-
-          for (const d of onlineDevices) {
-            nodes.push({
-              id: d.device_id,
-              name: d.role,
-              label: d.label,
-              type: d.device_type,
-              department: d.department,
-              vlan: 'VLAN-WIFI-LAN',
-              os: d.is_host ? 'Windows / Embedded Linux' : 'Network OS / Android / iOS',
-              criticality: d.criticality,
-              vulnerability: d.vulnerability,
-              open_ports: d.open_ports || [],
-              description: d.description || '',
-              ip_address: d.ip_address,
-              mac_address: d.mac_address,
-              manufacturer: d.manufacturer || 'Unknown',
-              hostname: d.hostname || '',
-              risk_score: d.dynamic_risk_score,
-              risk_level: d.risk_level,
-              attack_probability: d.attack_probability,
-              status: d.status || 'online',
-              first_seen: d.first_seen || '',
-              last_seen: d.last_seen || '',
-            });
-
-            if (d.device_id !== gatewayId && gatewayId) {
-              edges.push({
-                source: gatewayId,
-                target: d.device_id,
-                connection_type: d.is_host ? 'ethernet' : 'wifi',
-                bandwidth: d.is_host ? '1.2 Gbps (Wi-Fi 6)' : '433 Mbps (802.11ac)',
-              });
-            }
-          }
-
-          const netData = {
-            nodes,
-            edges,
-            total_nodes: nodes.length,
-            total_edges: edges.length,
-            is_real_lan: true,
-          };
-
-          setNetworkData(netData);
-          setLastSyncTime(new Date().toLocaleTimeString());
-          setStreamCycles(event.scan_cycle || ((c) => c + 1));
-
-          onDataLoaded?.({ deviceCount: nodes.length });
-
-          // Detect count changes and notify
-          if (prevCount > 0 && nodes.length > prevCount) {
-            addNotification('connect', `🟢 ${nodes.length - prevCount} new device(s) connected to network`);
-            // Immediately refresh risk scores and predictions
-            fetchRisk(null, networkSource).then((r) => setRiskData(r)).catch(() => {});
-            fetchPredictions(null, topK, selectedModel, networkSource).then((p) => setPredictions(p)).catch(() => {});
-          } else if (prevCount > 0 && nodes.length < prevCount) {
-            addNotification('disconnect', `🔴 ${prevCount - nodes.length} device(s) disconnected from network`);
-            fetchRisk(null, networkSource).then((r) => setRiskData(r)).catch(() => {});
-            fetchPredictions(null, topK, selectedModel, networkSource).then((p) => setPredictions(p)).catch(() => {});
-          }
-          prevDeviceCountRef.current = nodes.length;
-        }
-
-        if (event.type === 'connect' && event.device?.device_id) {
-          addNotification('connect', `🟢 Connected: ${event.device.device_id}`);
-          fetchRisk(null, networkSource).then((r) => setRiskData(r)).catch(() => {});
-          fetchPredictions(null, topK, selectedModel, networkSource).then((p) => setPredictions(p)).catch(() => {});
-        }
-        if (event.type === 'disconnect' && event.device?.device_id) {
-          addNotification('disconnect', `🔴 Disconnected: ${event.device.device_id}`);
-          fetchRisk(null, networkSource).then((r) => setRiskData(r)).catch(() => {});
-          fetchPredictions(null, topK, selectedModel, networkSource).then((p) => setPredictions(p)).catch(() => {});
-        }
-        if (event.type === 'network_switch') {
-          addNotification('connect', `🌐 Network Switch: Connected to subnet ${event.subnet || 'new network'}`);
-          fetchRisk(null, networkSource).then((r) => setRiskData(r)).catch(() => {});
-          fetchPredictions(null, topK, selectedModel, networkSource).then((p) => setPredictions(p)).catch(() => {});
-        }
-      },
-      // onStatusChange
-      (status) => {
-        setWsStatus(status);
+    const openInc = simSnapshot.incident && simSnapshot.incident.lifecycle !== 'closed'
+      ? simSnapshot.incident
+      : null;
+    if (openInc) {
+      const incEntry = {
+        id: openInc.victim,
+        name: openInc.victim_name || '',
+        ip: openInc.victim_ip || '',
+        role: openInc.victim_role || '',
+        state: 'under_attack',
+      };
+      if ((byId[openInc.victim]?.state || '') !== 'isolated') {
+        registerEntry(byId, openInc.victim, incEntry);
       }
-    );
+      if (openInc.victim_ip && (byIp[openInc.victim_ip]?.state || '') !== 'isolated') {
+        registerEntry(byIp, openInc.victim_ip, incEntry);
+      }
+      const predId = openInc.predicted?.id;
+      if (predId && (priority[byId[predId]?.state] || 0) < priority.predicted) {
+        registerEntry(byId, predId, { id: predId, state: 'predicted', name: '', ip: '' });
+      }
+    }
 
-    wsRef.current = wsConn;
+    let changed = false;
+    const updatedNodes = netData.nodes.map((node) => {
+      if (node.is_synthetic_source) return node;
+      const match = byId[node.id] || (sourceMode === 'lan' && node.ip_address ? byIp[node.ip_address] : null);
+      if (!match || !match.state || match.state === 'normal') {
+        if (sourceMode === 'lan' && node.sim_state) {
+          changed = true;
+          return { ...node, sim_state: null };
+        }
+        return node;
+      }
 
-    return () => {
-      wsConn.close();
-      wsRef.current = null;
-    };
-  }, [networkSource, selectedModel, topK, addNotification, onDataLoaded]);
+      const nextNode = { ...node, sim_state: match.state };
+      if (match.name && !node.virtual) {
+        const ipStr = match.ip || node.ip_address || '';
+        const roleTag = match.role === 'mobile' || node.type === 'mobile'
+          ? 'MOBILE'
+          : String(node.type || match.role || 'ENDPOINT').toUpperCase();
+        if (match.name.toLowerCase().includes(roleTag.toLowerCase()) || !ipStr) {
+          nextNode.label = match.name;
+        } else {
+          nextNode.label = match.name.includes(ipStr) ? match.name : `${match.name}\n${ipStr}`;
+        }
+        nextNode.hostname = match.name;
+      }
+      if (match.state === 'under_attack') {
+        nextNode.risk_level = 'critical';
+        nextNode.risk_score = Math.max(Number(node.risk_score || 0), 0.96);
+        nextNode.attack_probability = Math.max(Number(node.attack_probability || 0), 0.96);
+      }
+      changed = true;
+      return nextNode;
+    });
 
-  // ── 1. Initial Load: Real-Time Stream Initialization ───────────────────
+    return changed ? { ...netData, nodes: updatedNodes } : netData;
+  }, []);
+
+  // ── Handle shared LAN WebSocket events in 'lan' mode ──────────────────────
   useEffect(() => {
+    if (networkSource !== 'lan' || !lastLanEvent) return;
+    const event = lastLanEvent;
+
+    if (event.type === 'full_scan' && event.all_devices) {
+      const devices = event.all_devices;
+      const onlineDevices = devices.filter((d) => d.status !== 'offline');
+      const prevCount = prevDeviceCountRef.current;
+
+      const nodes = [];
+      const edges = [];
+      let gatewayId = null;
+
+      for (const d of onlineDevices) {
+        if (d.device_type === 'router' || (event.gateway && d.ip_address === event.gateway) || (!gatewayId && d.ip_address?.endsWith('.1'))) {
+          gatewayId = d.device_id;
+          break;
+        }
+      }
+      if (!gatewayId && onlineDevices.length > 0) {
+        gatewayId = onlineDevices[0].device_id;
+      }
+
+      for (const d of onlineDevices) {
+        nodes.push({
+          id: d.device_id,
+          name: d.role,
+          label: d.label,
+          type: d.device_type,
+          department: d.department,
+          vlan: 'VLAN-WIFI-LAN',
+          os: d.is_host ? 'Windows / Embedded Linux' : 'Network OS / Android / iOS',
+          criticality: d.criticality,
+          vulnerability: d.vulnerability,
+          open_ports: d.open_ports || [],
+          description: d.description || '',
+          ip_address: d.ip_address,
+          mac_address: d.mac_address,
+          manufacturer: d.manufacturer || 'Unknown',
+          hostname: d.hostname || '',
+          risk_score: d.dynamic_risk_score,
+          risk_level: d.risk_level,
+          attack_probability: d.attack_probability,
+          status: d.status || 'online',
+          first_seen: d.first_seen || '',
+          last_seen: d.last_seen || '',
+        });
+
+        if (d.device_id !== gatewayId && gatewayId) {
+          edges.push({
+            source: gatewayId,
+            target: d.device_id,
+            connection_type: d.is_host ? 'ethernet' : 'wifi',
+            bandwidth: d.is_host ? '1.2 Gbps (Wi-Fi 6)' : '433 Mbps (802.11ac)',
+          });
+        }
+      }
+
+      const netData = {
+        nodes,
+        edges,
+        total_nodes: nodes.length,
+        total_edges: edges.length,
+        is_real_lan: true,
+      };
+
+      queueMicrotask(() => {
+        setNetworkData(overlayLiveSimOnNetwork(netData, simStateRef.current, 'lan'));
+        setLastSyncTime(new Date().toLocaleTimeString());
+        setStreamCycles(event.scan_cycle || ((c) => c + 1));
+        onDataLoaded?.({ deviceCount: nodes.length });
+
+        if (prevCount > 0 && nodes.length > prevCount) {
+          addNotification('connect', `${nodes.length - prevCount} new device(s) connected to network`);
+          fetchRisk(null, 'lan').then((r) => setRiskData(r)).catch(() => {});
+          fetchPredictions(null, topK, selectedModel, 'lan').then((p) => setPredictions(p)).catch(() => {});
+        } else if (prevCount > 0 && nodes.length < prevCount) {
+          addNotification('disconnect', `${prevCount - nodes.length} device(s) disconnected from network`);
+          fetchRisk(null, 'lan').then((r) => setRiskData(r)).catch(() => {});
+          fetchPredictions(null, topK, selectedModel, 'lan').then((p) => setPredictions(p)).catch(() => {});
+        }
+        prevDeviceCountRef.current = nodes.length;
+      });
+    }
+
+    if (event.type === 'connect' && event.device?.device_id) {
+      queueMicrotask(() => addNotification('connect', `Connected: ${event.device.device_id}`));
+    }
+    if (event.type === 'disconnect' && event.device?.device_id) {
+      queueMicrotask(() => addNotification('disconnect', `Disconnected: ${event.device.device_id}`));
+    }
+    if (event.type === 'network_switch') {
+      queueMicrotask(() => addNotification('connect', `Network Switch: subnet ${event.subnet || 'new network'}`));
+    }
+  }, [lastLanEvent, networkSource, topK, selectedModel, addNotification, onDataLoaded, overlayLiveSimOnNetwork]);
+
+  const lanSimAlertKey = (() => {
+    if (!simState) return '';
+    const inc = simState.incident;
+    const incKey = inc
+      ? `${inc.id || ''}:${inc.lifecycle || ''}:${inc.victim || ''}:${inc.victim_name || ''}:${inc.predicted?.id || ''}`
+      : 'none';
+    const devKey = (simState.devices || [])
+      .filter((d) => d && d.online !== false && d.state && d.state !== 'normal')
+      .map((d) => `${d.id || ''}:${d.name || ''}:${d.ip || ''}:${d.state || ''}`)
+      .sort()
+      .join('|');
+    return `${incKey}::${devKey}`;
+  })();
+
+  useEffect(() => {
+    if (networkSource !== 'lan' || !lanSimAlertKey) return undefined;
+    let active = true;
+    const refreshLanSimState = async () => {
+      try {
+        const [riskResp, predResp] = await Promise.all([
+          fetchRisk(null, 'lan'),
+          fetchPredictions(null, topK, selectedModel, 'lan'),
+        ]);
+        if (!active) return;
+        setRiskData(riskResp);
+        setPredictions(predResp);
+        setNetworkData((prev) =>
+          overlayLiveSimOnNetwork(syncNetworkWithRisk(prev, riskResp?.entries), simStateRef.current, 'lan')
+        );
+        setLastSyncTime(new Date().toLocaleTimeString());
+      } catch {
+        // Ignore transient poll errors cleanly
+      }
+    };
+    refreshLanSimState();
+    return () => { active = false; };
+  }, [networkSource, lanSimAlertKey, topK, selectedModel, syncNetworkWithRisk, overlayLiveSimOnNetwork]);
+
+  // ── Live Simulation synchronization when in 'sim' mode ────────────────────
+  useEffect(() => {
+    if (networkSource !== 'sim' || !simState) return;
+    let active = true;
+    const syncLabViews = async () => {
+      try {
+        const [netData, riskResp, predResp] = await Promise.all([
+          fetchNetwork(null, 'sim'),
+          fetchRisk(null, 'sim'),
+          fetchPredictions(null, topK, selectedModel, 'sim'),
+        ]);
+        if (!active) return;
+        setNetworkData(syncNetworkWithRisk(netData, riskResp?.entries));
+        setRiskData(riskResp);
+        setPredictions(predResp);
+        setLastSyncTime(new Date().toLocaleTimeString());
+        onDataLoaded?.({ deviceCount: netData?.total_nodes || 0 });
+      } catch {
+        // Ignore transient poll errors cleanly
+      }
+    };
+    syncLabViews();
+    return () => { active = false; };
+  }, [networkSource, simState, topK, selectedModel, onDataLoaded, syncNetworkWithRisk]);
+
+  // ── 1. Initial Load on mode/model change ──────────────────────────────────
+  useEffect(() => {
+    let active = true;
     const initLiveStream = async () => {
       setLoadingMain(true);
       try {
@@ -262,8 +393,13 @@ export default function Dashboard({
           fetchPredictions(null, topK, selectedModel, networkSource),
           fetchEvaluation(),
         ]);
+        if (!active) return;
 
-        const syncedNet = syncNetworkWithRisk(netData, riskResp?.entries);
+        const syncedNet = overlayLiveSimOnNetwork(
+          syncNetworkWithRisk(netData, riskResp?.entries),
+          simStateRef.current,
+          networkSource
+        );
         setNetworkData(syncedNet);
         setRiskData(riskResp);
         setPredictions(predResp);
@@ -272,10 +408,9 @@ export default function Dashboard({
 
         prevDeviceCountRef.current = netData?.total_nodes || 0;
 
-        // Auto-select #1 predicted target if none is selected
         if (!selectedDeviceRef.current && predResp?.predictions?.length > 0) {
           const top1 = predResp.predictions[0];
-          onDeviceSelect({
+          onDeviceSelect?.({
             id: top1.device_id,
             device_id: top1.device_id,
             type: top1.device_type || '',
@@ -290,18 +425,19 @@ export default function Dashboard({
           deviceCount: netData?.total_nodes || 5,
         });
       } catch (err) {
-        console.error('Failed to initialize live telemetry stream:', err);
+        console.error('Failed to initialize telemetry stream:', err);
       } finally {
-        setLoadingMain(false);
+        if (active) setLoadingMain(false);
       }
     };
 
     initLiveStream();
-  }, [networkSource, selectedModel, topK]);
+    return () => { active = false; };
+  }, [networkSource, selectedModel, topK, onDeviceSelect, onDataLoaded, syncNetworkWithRisk, overlayLiveSimOnNetwork]);
 
-  // ── 2. Live Telemetry Polling (Risk & Predictions only — network comes via WebSocket) ──
+  // ── 2. Periodic Polling for non-sim modes (6 s) ───────────────────────────
   useEffect(() => {
-    if (!autoStream) return;
+    if (!autoStream || networkSource === 'sim') return undefined;
 
     const streamInterval = setInterval(async () => {
       try {
@@ -312,65 +448,67 @@ export default function Dashboard({
 
         setRiskData(riskResp);
         setPredictions(predResp);
-        setNetworkData((prev) => syncNetworkWithRisk(prev, riskResp?.entries));
+        setNetworkData((prev) =>
+          overlayLiveSimOnNetwork(syncNetworkWithRisk(prev, riskResp?.entries), simStateRef.current, networkSource)
+        );
         setLastSyncTime(new Date().toLocaleTimeString());
         setStreamCycles((c) => c + 1);
-      } catch (err) {
-        console.debug('Telemetry stream poll tick skipped:', err);
+      } catch {
+        // Skip failed tick
       }
     }, 6000);
 
     return () => clearInterval(streamInterval);
-  }, [autoStream, networkSource, selectedModel, topK]);
+  }, [autoStream, networkSource, selectedModel, topK, syncNetworkWithRisk, overlayLiveSimOnNetwork]);
 
-  // ── 3. Load Device-Specific Live Telemetry (SHAP, Recs, Attack Path) ────
+  // ── 3. Load Device-Specific Details (SHAP / Rule-Based, Recs, Attack Path) ─
   useEffect(() => {
+    let active = true;
     const deviceId = selectedDevice?.id || selectedDevice?.device_id;
     if (!deviceId) {
-      setExplanation(null);
-      setRecommendations(null);
-      setAttackPath(null);
-      return;
+      return () => { active = false; };
     }
 
     const loadLiveDeviceData = async () => {
-      setLoadingDevice(true);
+      const sourceHint = networkSource === 'sim' ? 'sim' : null;
       try {
         const [explResp, recResp, pathResp] = await Promise.all([
-          fetchExplanation(deviceId),
-          fetchRecommendations(deviceId),
-          fetchAttackPath(deviceId),
+          fetchExplanation(deviceId, null, sourceHint),
+          fetchRecommendations(deviceId, null, sourceHint),
+          fetchAttackPath(deviceId, null, sourceHint),
         ]);
+        if (!active) return;
         setExplanation(explResp);
         setRecommendations(recResp);
         setAttackPath(pathResp);
-      } catch (err) {
-        console.error('Failed to load live device telemetry:', err);
+      } catch {
+        if (!active) return;
         setExplanation(null);
         setRecommendations(null);
         setAttackPath(null);
-      } finally {
-        setLoadingDevice(false);
       }
     };
 
     loadLiveDeviceData();
-  }, [selectedDevice]);
+    return () => { active = false; };
+  }, [selectedDevice, networkSource, simState?.incident?.id, simState?.incident?.predicted?.id]);
 
-  // ── 4. Trigger Instant AI Scan On-Demand ────────────────────────────────
+  // ── 4. Trigger Instant AI Scan On-Demand ──────────────────────────────────
   const handleTriggerAnalysis = async () => {
     setAnalyzing(true);
     try {
       const result = await triggerAnalysis(null, selectedModel, topK, riskWeights);
 
-      if (networkSource === 'lan') {
+      if (networkSource === 'lan' || networkSource === 'sim') {
         const [riskResp, predResp] = await Promise.all([
-          fetchRisk(null, 'lan'),
-          fetchPredictions(null, topK, selectedModel, 'lan'),
+          fetchRisk(null, networkSource),
+          fetchPredictions(null, topK, selectedModel, networkSource),
         ]);
         setPredictions(predResp);
         setRiskData(riskResp);
-        setNetworkData((prev) => syncNetworkWithRisk(prev, riskResp?.entries));
+        setNetworkData((prev) =>
+          overlayLiveSimOnNetwork(syncNetworkWithRisk(prev, riskResp?.entries), simStateRef.current, networkSource)
+        );
       } else {
         if (result.predictions) {
           setPredictions({
@@ -389,12 +527,6 @@ export default function Dashboard({
         }
       }
 
-      setScanResult({
-        model: selectedModel,
-        inference_ms: result.inference_ms || 8.4,
-        devices: networkData?.total_nodes || 5,
-        time: new Date().toLocaleTimeString(),
-      });
       setLastSyncTime(new Date().toLocaleTimeString());
       setStreamCycles((c) => c + 1);
     } catch (err) {
@@ -404,7 +536,7 @@ export default function Dashboard({
     }
   };
 
-  // ── 5. Open Live LAN Discovery Modal ────────────────────────────────────
+  // ── 5. Open Live LAN Discovery Modal ──────────────────────────────────────
   const handleOpenLanModal = async () => {
     setShowLanModal(true);
     setLoadingLan(true);
@@ -419,18 +551,18 @@ export default function Dashboard({
   };
 
   const handleDeviceSelect = useCallback((device) => {
-    onDeviceSelect(device);
+    onDeviceSelect?.(device);
+    if (!device) {
+      setExplanation(null);
+      setRecommendations(null);
+      setAttackPath(null);
+    }
   }, [onDeviceSelect]);
 
-  // Determine active threat level from top prediction
   const topTarget = predictions?.predictions?.[0];
   const isHighThreat = topTarget && topTarget.attack_probability >= 0.5;
+  const wsStatusColor = wsStatus === 'connected' ? '#22c55e' : wsStatus === 'connecting' ? '#f59e0b' : '#ef4444';
 
-  // WebSocket status indicator color
-  const wsStatusColor = wsStatus === 'connected' ? '#22c55e' :
-    wsStatus === 'connecting' ? '#f59e0b' : '#ef4444';
-
-  // ── RENDER: Notification Toasts ──────────────────────────────────────────
   const renderNotifications = () => (
     <div
       style={{
@@ -474,7 +606,6 @@ export default function Dashboard({
     </div>
   );
 
-  // ── RENDER: Real-Time Live SOC Control Bar ──────────────────────────────
   const renderLiveControlBar = () => (
     <div
       className="cyber-card"
@@ -488,13 +619,8 @@ export default function Dashboard({
         gap: 'var(--space-sm)',
       }}
     >
-      {/* Primary Control Row */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 'var(--space-md)' }}>
-        
-        {/* Left Side: Live Stream Status & Mode Selectors */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)', flexWrap: 'wrap' }}>
-          
-          {/* Pulsing Live Badge with WebSocket Status */}
           <div
             style={{
               display: 'flex',
@@ -514,22 +640,21 @@ export default function Dashboard({
                 background: wsStatusColor,
                 boxShadow: `0 0 10px ${wsStatusColor}`,
                 display: 'inline-block',
-                animation: wsStatus === 'connected' ? 'pulse 1.8s infinite' : 'none',
               }}
             />
             <span style={{ color: wsStatusColor, fontWeight: 700, fontSize: '0.7rem', letterSpacing: '0.08em' }}>
-              {wsStatus === 'connected' ? 'LIVE SOC STREAM' : wsStatus === 'connecting' ? 'CONNECTING...' : 'OFFLINE'}
+              {wsStatus === 'connected' ? 'LIVE SOC STREAM' : wsStatus === 'connecting' ? 'CONNECTING...' : 'RECONNECTING'}
             </span>
           </div>
 
-          {/* Real Network vs Simulation Switcher */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', background: 'rgba(0,0,0,0.3)', padding: '2px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }}>
+          {/* 3-Mode Selector Pills */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexWrap: 'wrap', background: 'rgba(0,0,0,0.3)', padding: '2px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-subtle)' }}>
             <button
               type="button"
               className={`cyber-btn cyber-btn--sm ${networkSource === 'lan' ? 'cyber-btn--active' : ''}`}
               onClick={() => {
-                setNetworkSource('lan');
-                onDeviceSelect(null);
+                onNetworkSourceChange?.('lan');
+                handleDeviceSelect(null);
               }}
               style={{
                 fontSize: '0.70rem',
@@ -537,26 +662,41 @@ export default function Dashboard({
                 fontWeight: 600,
                 color: networkSource === 'lan' ? '#22c55e' : 'var(--text-muted)',
               }}
-              title="Graph displays real connected devices on this Wi-Fi / Local Network"
             >
-              📡 Real Wi-Fi / LAN Devices ({networkSource === 'lan' ? (networkData?.total_nodes || '...') : 'Active'})
+              📡 Real Wi-Fi / LAN Devices
             </button>
 
             <button
               type="button"
               className={`cyber-btn cyber-btn--sm ${networkSource === 'campus' ? 'cyber-btn--active' : ''}`}
               onClick={() => {
-                setNetworkSource('campus');
-                onDeviceSelect(null);
+                onNetworkSourceChange?.('campus');
+                handleDeviceSelect(null);
               }}
               style={{
                 fontSize: '0.70rem',
                 padding: '3px 10px',
                 color: networkSource === 'campus' ? 'var(--accent-magenta)' : 'var(--text-muted)',
               }}
-              title="Graph displays 21-node enterprise benchmark topology"
             >
               🏢 Enterprise Simulation (21 Nodes)
+            </button>
+
+            <button
+              type="button"
+              className={`cyber-btn cyber-btn--sm ${networkSource === 'sim' ? 'cyber-btn--active' : ''}`}
+              onClick={() => {
+                onNetworkSourceChange?.('sim');
+                handleDeviceSelect(null);
+              }}
+              style={{
+                fontSize: '0.70rem',
+                padding: '3px 10px',
+                fontWeight: 600,
+                color: networkSource === 'sim' ? '#ffb020' : 'var(--text-muted)',
+              }}
+            >
+              🧪 Live Simulation (3-device lab)
             </button>
           </div>
 
@@ -566,6 +706,7 @@ export default function Dashboard({
               Model:
             </span>
             <select
+              aria-label="Select AI Model"
               value={selectedModel}
               onChange={(e) => setSelectedModel(e.target.value)}
               style={{
@@ -587,10 +728,7 @@ export default function Dashboard({
           </div>
         </div>
 
-        {/* Right Side: Streaming Toggles & Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-sm)', flexWrap: 'wrap' }}>
-          
-          {/* Auto-Stream Toggle */}
           <button
             type="button"
             className="cyber-btn cyber-btn--sm"
@@ -603,10 +741,9 @@ export default function Dashboard({
               color: autoStream ? '#22c55e' : 'var(--text-muted)',
             }}
           >
-            {autoStream ? '▶ Auto-Stream: ON (6s)' : '⏸ Auto-Stream: PAUSED'}
+            {autoStream ? '▶ Auto-Stream: ON' : '⏸ Auto-Stream: PAUSED'}
           </button>
 
-          {/* Risk Weights Tuner */}
           <button
             type="button"
             className={`cyber-btn cyber-btn--sm ${showRiskTuner ? 'cyber-btn--active' : ''}`}
@@ -616,7 +753,6 @@ export default function Dashboard({
             ⚙ Risk Weights {showRiskTuner ? '▲' : '▼'}
           </button>
 
-          {/* Live LAN Discovery */}
           <button
             type="button"
             className="cyber-btn cyber-btn--sm"
@@ -632,8 +768,8 @@ export default function Dashboard({
             📡 Subnet Details
           </button>
 
-          {/* Run Live Scan Button */}
           <button
+            type="button"
             className="cyber-btn cyber-btn--primary cyber-btn--sm"
             onClick={handleTriggerAnalysis}
             disabled={analyzing}
@@ -644,7 +780,6 @@ export default function Dashboard({
         </div>
       </div>
 
-      {/* Dynamic Risk Weights Panel (Collapsible) */}
       {showRiskTuner && (
         <div
           className="animate-fade-in"
@@ -659,70 +794,28 @@ export default function Dashboard({
             gap: 'var(--space-md)',
           }}
         >
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-              <span>Attack Prob (w_prob):</span>
-              <span className="font-mono" style={{ color: 'var(--accent-red)' }}>{riskWeights.w_prob.toFixed(2)}</span>
+          {[
+            ['Attack Prob (w_prob):', 'w_prob', 'var(--accent-red)'],
+            ['Criticality (w_crit):', 'w_crit', 'var(--accent-magenta)'],
+            ['Topology Exposure (w_expo):', 'w_expo', 'var(--accent-pink)'],
+            ['Anomaly Score (w_anom):', 'w_anom', 'var(--accent-cyan)'],
+          ].map(([lbl, key, col]) => (
+            <div key={key}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                <span>{lbl}</span>
+                <span className="font-mono" style={{ color: col }}>{riskWeights[key].toFixed(2)}</span>
+              </div>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={riskWeights[key]}
+                onChange={(e) => setRiskWeights({ ...riskWeights, [key]: parseFloat(e.target.value) })}
+                style={{ width: '100%' }}
+              />
             </div>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={riskWeights.w_prob}
-              onChange={(e) => setRiskWeights({ ...riskWeights, w_prob: parseFloat(e.target.value) })}
-              style={{ width: '100%', accentColor: 'var(--accent-red)' }}
-            />
-          </div>
-
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-              <span>Criticality (w_crit):</span>
-              <span className="font-mono" style={{ color: 'var(--accent-magenta)' }}>{riskWeights.w_crit.toFixed(2)}</span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={riskWeights.w_crit}
-              onChange={(e) => setRiskWeights({ ...riskWeights, w_crit: parseFloat(e.target.value) })}
-              style={{ width: '100%', accentColor: 'var(--accent-purple)' }}
-            />
-          </div>
-
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-              <span>Topology Exposure (w_expo):</span>
-              <span className="font-mono" style={{ color: 'var(--accent-pink)' }}>{riskWeights.w_expo.toFixed(2)}</span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={riskWeights.w_expo}
-              onChange={(e) => setRiskWeights({ ...riskWeights, w_expo: parseFloat(e.target.value) })}
-              style={{ width: '100%', accentColor: 'var(--accent-pink)' }}
-            />
-          </div>
-
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
-              <span>Anomaly Score (w_anom):</span>
-              <span className="font-mono" style={{ color: 'var(--accent-cyan)' }}>{riskWeights.w_anom.toFixed(2)}</span>
-            </div>
-            <input
-              type="range"
-              min="0"
-              max="1"
-              step="0.05"
-              value={riskWeights.w_anom}
-              onChange={(e) => setRiskWeights({ ...riskWeights, w_anom: parseFloat(e.target.value) })}
-              style={{ width: '100%', accentColor: 'var(--accent-cyan)' }}
-            />
-          </div>
-
+          ))}
           <div style={{ display: 'flex', alignItems: 'flex-end' }}>
             <button
               type="button"
@@ -736,7 +829,6 @@ export default function Dashboard({
         </div>
       )}
 
-      {/* Live Stream Telemetry Metrics Strip */}
       <div
         style={{
           display: 'flex',
@@ -749,9 +841,10 @@ export default function Dashboard({
           flexWrap: 'wrap',
         }}
       >
-        <span style={{ color: networkSource === 'lan' ? '#22c55e' : 'var(--text-secondary)', fontWeight: 600 }}>
-          {networkSource === 'lan' ? '● Real Wi-Fi Network Mode' : '● Enterprise Simulation Mode'}
+        <span style={{ color: networkSource === 'sim' ? '#ffb020' : networkSource === 'lan' ? '#22c55e' : 'var(--text-secondary)', fontWeight: 600 }}>
+          {networkSource === 'sim' ? '● Live Simulation (3-device lab)' : networkSource === 'lan' ? '● Real Wi-Fi Network Mode' : '● Enterprise Simulation Mode'}
         </span>
+        {networkSource === 'sim' && <span className="sim-source-notice">Source: synthetic lab telemetry</span>}
         <span>
           Endpoints: <span className="font-mono" style={{ color: 'var(--text-primary)', fontWeight: 600 }}>{networkData?.total_nodes ?? '...'} Active</span>
         </span>
@@ -761,13 +854,7 @@ export default function Dashboard({
           </span>
         </span>
         <span>
-          Latency: <span className="font-mono" style={{ color: '#22c55e' }}>{scanResult?.inference_ms != null ? `${scanResult.inference_ms} ms` : '~8 ms'}</span>
-        </span>
-        <span>
           Scan Cycle: <span className="font-mono">#{typeof streamCycles === 'number' ? streamCycles : '...'}</span>
-        </span>
-        <span>
-          WS: <span className="font-mono" style={{ color: wsStatusColor }}>{wsStatus}</span>
         </span>
         <span style={{ marginLeft: 'auto', color: 'var(--text-secondary)' }}>
           Last Synced: <span className="font-mono" style={{ color: 'var(--accent-pink)' }}>{lastSyncTime}</span>
@@ -776,19 +863,135 @@ export default function Dashboard({
     </div>
   );
 
-  // ── Dedicated Sub-Section Views ─────────────────────────────────────────
+  // Live Telemetry Strip + Incident Timeline Stepper for 'sim' mode
+  const renderSimWidgets = () => {
+    if (networkSource !== 'sim') return null;
+    const records = (simState?.telemetry || []).slice(-8).reverse();
+    const fmtT = (ts) => (ts ? new Date(ts * 1000).toLocaleTimeString() : '—');
+
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
+        <SimIncidentTimeline simState={simState} />
+        <div className="sim-live-grid">
+          <CampaignPanel simState={simState} />
+          <AttackPropertiesPanel simState={simState} />
+        </div>
+
+        <div className="cyber-card" style={{ padding: 'var(--space-md)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <span className="cyber-card__title" style={{ fontSize: '0.74rem' }}>Live Telemetry Strip (Last 8 Records)</span>
+            <span className="font-mono" style={{ fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+              {Number(simState?.generator_rate_rps ?? 0).toFixed(2)} rec/s
+            </span>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table className="risk-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Source</th>
+                  <th>Destination</th>
+                  <th>Port</th>
+                  <th>Flows</th>
+                </tr>
+              </thead>
+              <tbody>
+                {records.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} style={{ color: 'var(--text-muted)', textAlign: 'center', padding: '10px' }}>
+                      No synthetic records ingested yet.
+                    </td>
+                  </tr>
+                ) : (
+                  records.map((r, idx) => (
+                    <tr key={`${r.ts}-${r.dst_port}-${idx}`}>
+                      <td className="font-mono" style={{ fontSize: '0.7rem' }}>{fmtT(r.ts)}</td>
+                      <td className="font-mono" style={{ fontSize: '0.72rem' }}>{r.src_ip}</td>
+                      <td className="font-mono" style={{ fontSize: '0.72rem' }}>{r.dst_id}</td>
+                      <td className="font-mono" style={{ fontSize: '0.72rem', color: 'var(--accent-pink)' }}>:{r.dst_port}</td>
+                      <td className="font-mono" style={{ fontSize: '0.72rem' }}>{r.flows}</td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  const displayedNetworkData = useMemo(
+    () => (networkSource === 'lan' ? overlayLiveSimOnNetwork(networkData, simState, 'lan') : networkData),
+    [networkData, networkSource, simState, overlayLiveSimOnNetwork]
+  );
+
+  const graphSourceNode = networkSource === 'sim' ? simState?.source_node || null : null;
+  const openSimIncident = simState?.incident && simState.incident.lifecycle !== 'closed' ? simState.incident : null;
+  const attackedGraphNodes = (displayedNetworkData?.nodes || []).filter((n) => n?.sim_state === 'under_attack');
+
+  const renderAttackWarningBanner = () => {
+    if (!openSimIncident && attackedGraphNodes.length === 0) return null;
+    const firstAttacked = attackedGraphNodes[0];
+    const rawName = openSimIncident?.victim_name
+      || (firstAttacked?.hostname && !String(firstAttacked.hostname).includes('localhost') ? firstAttacked.hostname : '')
+      || firstAttacked?.name
+      || openSimIncident?.victim
+      || firstAttacked?.id
+      || 'Monitored Endpoint';
+    const targetIp = openSimIncident?.victim_ip || firstAttacked?.ip_address || '';
+    const targetDisplay = targetIp && !String(rawName).includes(targetIp)
+      ? `${rawName} (${targetIp})`
+      : rawName;
+    const pattern = openSimIncident?.effective_pattern || openSimIncident?.pattern || 'ANOMALOUS_ACTIVITY';
+    const srcIp = openSimIncident?.src_ip || simState?.source_node?.ip || 'lab telemetry source';
+    const forecastName = openSimIncident?.predicted?.id || '';
+
+    return (
+      <div className="dashboard-attack-banner" role="alert">
+        <div className="dashboard-attack-banner__left">
+          <span className="dashboard-attack-banner__badge">
+            <span className="dashboard-attack-banner__dot" />
+            Network Under Attack
+          </span>
+          <span>
+            Active attack hitting <span className="font-mono" style={{ color: '#ffffff' }}>{targetDisplay}</span>
+            {' '}— signature <span className="font-mono">{pattern}</span> from <span className="font-mono">{srcIp}</span>
+          </span>
+          {forecastName && (
+            <span className="sim-chip">
+              Next target forecast: <span className="font-mono">{forecastName}</span>
+            </span>
+          )}
+          <span className="sim-source-notice">Source: synthetic lab telemetry</span>
+        </div>
+        {onOpenLiveIncident && (
+          <button
+            type="button"
+            className="cyber-btn cyber-btn--primary cyber-btn--sm"
+            onClick={onOpenLiveIncident}
+          >
+            Inspect &amp; Contain
+          </button>
+        )}
+      </div>
+    );
+  };
 
   if (activeSection === 'network') {
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)', height: '100%' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <div style={{ flex: 1, minHeight: '620px' }}>
           <NetworkGraph
-            networkData={networkData}
+            networkData={displayedNetworkData}
             selectedDevice={selectedDevice}
             onDeviceSelect={handleDeviceSelect}
             attackPath={attackPath}
+            sourceNode={graphSourceNode}
+            campaigns={simState?.campaigns}
           />
         </div>
       </div>
@@ -799,11 +1002,13 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <RiskTable
           riskData={riskData}
           selectedDevice={selectedDevice}
           onDeviceSelect={handleDeviceSelect}
+          isSimMode={networkSource === 'sim'}
         />
       </div>
     );
@@ -813,8 +1018,9 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
-        <MetricsPanel evaluation={evaluation} />
+        <MetricsPanel evaluation={evaluation} simMetrics={simState?.metrics} />
       </div>
     );
   }
@@ -823,12 +1029,14 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-lg)' }}>
           <PredictionPanel
             predictions={predictions}
             selectedDevice={selectedDevice}
             onDeviceSelect={handleDeviceSelect}
+            isSimMode={networkSource === 'sim'}
           />
           <ExplanationPanel
             explanation={explanation}
@@ -843,14 +1051,17 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)', height: '100%' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: 'var(--space-lg)', flex: 1 }}>
           <div style={{ minHeight: '550px' }}>
             <NetworkGraph
-              networkData={networkData}
+              networkData={displayedNetworkData}
               selectedDevice={selectedDevice}
               onDeviceSelect={handleDeviceSelect}
               attackPath={attackPath}
+              sourceNode={graphSourceNode}
+              campaigns={simState?.campaigns}
             />
           </div>
           <AttackPath
@@ -867,12 +1078,14 @@ export default function Dashboard({
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
         {renderNotifications()}
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-lg)' }}>
           <RiskTable
             riskData={riskData}
             selectedDevice={selectedDevice}
             onDeviceSelect={handleDeviceSelect}
+            isSimMode={networkSource === 'sim'}
           />
           <RecommendationPanel
             recommendations={recommendations}
@@ -883,41 +1096,40 @@ export default function Dashboard({
     );
   }
 
-  // ── Default Dashboard View (Full Operations Grid) ───────────────────────
   return (
     <div className="dashboard">
-      {/* Notification Toasts */}
       {renderNotifications()}
 
-      {/* Row 1 — Live SOC Control Bar */}
       <div className="dashboard__timeline">
+        {renderAttackWarningBanner()}
         {renderLiveControlBar()}
       </div>
 
-      {/* Main Area — Real-Time Network Topology Graph */}
       <div className="dashboard__graph">
         {loadingMain ? (
-          <div className="cyber-card" style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            <div className="loading-state">
-              <div className="loading-spinner" />
-            </div>
+          <div className="cyber-card skeleton-card" style={{ height: '100%' }} aria-busy="true" aria-label="Loading topology">
+            <div className="skeleton-line" style={{ width: '40%' }} />
+            <div className="skeleton-line" style={{ width: '100%', height: '240px', borderRadius: '10px' }} />
+            <div className="skeleton-line" style={{ width: '65%' }} />
           </div>
         ) : (
           <NetworkGraph
-            networkData={networkData}
+            networkData={displayedNetworkData}
             selectedDevice={selectedDevice}
             onDeviceSelect={handleDeviceSelect}
             attackPath={attackPath}
+            sourceNode={graphSourceNode}
+            campaigns={simState?.campaigns}
           />
         )}
       </div>
 
-      {/* Right Panels — Live Predictions + Explanation + Attack Path + Recommendations */}
       <div className="dashboard__right-panels">
         <PredictionPanel
           predictions={predictions}
           selectedDevice={selectedDevice}
           onDeviceSelect={handleDeviceSelect}
+          isSimMode={networkSource === 'sim'}
         />
 
         {selectedDevice && (
@@ -941,9 +1153,10 @@ export default function Dashboard({
         )}
       </div>
 
-      {/* Bottom Panel — Risk Table or Model Metrics */}
       <div className="dashboard__bottom-panel">
-        <div className="cyber-card" style={{ padding: 0 }}>
+        {renderSimWidgets()}
+
+        <div className="cyber-card" style={{ padding: 0, marginTop: networkSource === 'sim' ? 'var(--space-md)' : 0 }}>
           <div style={{
             display: 'flex',
             alignItems: 'center',
@@ -957,14 +1170,14 @@ export default function Dashboard({
                 className={`cyber-btn cyber-btn--sm ${bottomTab === 'risk' ? 'cyber-btn--active' : ''}`}
                 onClick={() => setBottomTab('risk')}
               >
-                ⚠ Real-Time Device Risk Analysis ({networkSource === 'lan' ? 'Physical Wi-Fi' : 'Campus'})
+                ⚠ Device Risk Analysis ({networkSource === 'sim' ? 'Live Lab' : networkSource === 'lan' ? 'Physical Wi-Fi' : 'Campus'})
               </button>
               <button
                 type="button"
                 className={`cyber-btn cyber-btn--sm ${bottomTab === 'metrics' ? 'cyber-btn--active' : ''}`}
                 onClick={() => setBottomTab('metrics')}
               >
-                📊 AI Model Architecture Benchmarks
+                📊 AI Model Benchmarks &amp; Lab Metrics
               </button>
             </div>
             <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>
@@ -978,15 +1191,15 @@ export default function Dashboard({
                 riskData={riskData}
                 selectedDevice={selectedDevice}
                 onDeviceSelect={handleDeviceSelect}
+                isSimMode={networkSource === 'sim'}
               />
             ) : (
-              <MetricsPanel evaluation={evaluation} />
+              <MetricsPanel evaluation={evaluation} simMetrics={simState?.metrics} />
             )}
           </div>
         </div>
       </div>
 
-      {/* Live LAN Connected Devices Modal */}
       {showLanModal && (
         <div
           style={{
@@ -1018,7 +1231,7 @@ export default function Dashboard({
             <div className="cyber-card__header" style={{ marginBottom: 'var(--space-md)' }}>
               <div className="cyber-card__title">
                 <span className="cyber-card__title-icon">📡</span>
-                Live Local Area Network (LAN) & Peer Discovery
+                Live Local Area Network (LAN) &amp; Peer Discovery
               </div>
               <button
                 type="button"
@@ -1033,7 +1246,7 @@ export default function Dashboard({
             {loadingLan ? (
               <div className="loading-state" style={{ minHeight: '160px' }}>
                 <div className="loading-spinner" />
-                <div className="loading-text">Scanning Local Subnet & ARP Table for Connected Devices...</div>
+                <div className="loading-text">Scanning Local Subnet &amp; ARP Table for Connected Devices...</div>
               </div>
             ) : (
               <div>
@@ -1064,12 +1277,6 @@ export default function Dashboard({
                         http://{lanData.host.host_ip}:5173
                       </div>
                     </div>
-                    <div>
-                      <span style={{ fontSize: '0.65rem', color: 'var(--text-muted)', textTransform: 'uppercase' }}>Scanner:</span>
-                      <div className="font-mono" style={{ fontSize: '0.85rem', color: '#22c55e' }}>
-                        {lanData.scanner?.scan_count || 0} scans · {lanData.scanner?.last_scan_duration_s || '?'}s/cycle
-                      </div>
-                    </div>
                     <span className="risk-badge risk-badge--low">Subnet Active</span>
                   </div>
                 )}
@@ -1089,25 +1296,15 @@ export default function Dashboard({
                   </thead>
                   <tbody>
                     {lanData?.devices?.map((d) => (
-                      <tr key={d.device_id} style={{
-                        opacity: d.status === 'offline' ? 0.45 : 1,
-                      }}>
-                        <td className="font-mono" style={{ fontWeight: 600, color: d.is_host ? 'var(--accent-pink)' : d.status === 'new' ? '#22c55e' : 'var(--text-primary)' }}>
-                          {d.status === 'new' && '🆕 '}{d.device_id}
+                      <tr key={d.device_id} style={{ opacity: d.status === 'offline' ? 0.45 : 1 }}>
+                        <td className="font-mono" style={{ fontWeight: 600 }}>
+                          {d.device_id}
                         </td>
                         <td className="font-mono" style={{ color: 'var(--accent-magenta)' }}>{d.ip_address}</td>
                         <td className="font-mono" style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>{d.mac_address}</td>
                         <td style={{ color: 'var(--accent-cyan)', fontSize: '0.75rem' }}>{d.manufacturer || 'Unknown'}</td>
                         <td>{d.role}</td>
-                        <td>
-                          <span style={{
-                            fontSize: '0.7rem',
-                            fontWeight: 600,
-                            color: d.status === 'online' ? '#22c55e' : d.status === 'new' ? '#3b82f6' : '#ef4444',
-                          }}>
-                            {d.status === 'new' ? '● NEW' : d.status === 'online' ? '● Online' : '○ Offline'}
-                          </span>
-                        </td>
+                        <td>{d.status}</td>
                         <td className="font-mono">{(d.criticality * 100).toFixed(0)}%</td>
                         <td>
                           <span className={`risk-badge risk-badge--${d.risk_level}`}>

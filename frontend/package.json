@@ -7,6 +7,7 @@
     "dev": "vite",
     "build": "vite build",
     "lint": "oxlint",
+    "lint:no-leak": "..\\venv\\Scripts\\python.exe ..\\tools\\check_no_leak.py",
     "preview": "vite preview"
   },
   "dependencies": {

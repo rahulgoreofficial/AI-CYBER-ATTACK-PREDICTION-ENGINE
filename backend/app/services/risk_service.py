@@ -43,12 +43,18 @@ def get_risk_scores(
 
     # Get live probabilities and anomalies
     prob_map, anom_map, _ = predict_window_probabilities(window_id, model_name=model)
+    from backend.app.services.sim_bridge import get_sim_bridge
+    bridge = get_sim_bridge()
 
     result_entries = []
     # Evaluate every device in the network
     for dev_id in store.device_map.keys():
         prob = prob_map.get(dev_id, 0.05)
         anom = anom_map.get(dev_id, 0.05)
+        boost = bridge.get_node_anomaly_boost(dev_id)
+        if boost > 0.0:
+            anom = min(1.0, max(anom, boost))
+            prob = min(1.0, max(prob, round(boost * 0.85, 4)))
 
         eval_result = calculate_device_dynamic_risk(dev_id, prob, anom, weights=weights)
         eval_result["window_id"] = window_id

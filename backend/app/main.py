@@ -28,12 +28,15 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from backend.app.models.schemas import HealthResponse
 from backend.app.services.data_loader import get_data_store
 from backend.app.services.scanner import get_scanner
+from backend.app.services.sim_bridge import get_sim_bridge
 
 # ──────────────────────────────────────────────────────────────────────────
 # LOGGING
@@ -102,7 +105,24 @@ async def lifespan(app: FastAPI):
 
     # Start background network scanner
     scanner = get_scanner()
+    sim_bridge = get_sim_bridge()
     main_loop = asyncio.get_running_loop()
+    sim_ws_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    async def _sim_ws_dispatcher():
+        while True:
+            msg = await sim_ws_queue.get()
+            try:
+                await ws_manager.broadcast(msg)
+            except Exception as exc:
+                logger.debug(f"Sim WS broadcast skipped: {exc}")
+
+    def on_sim_event(envelope: dict[str, Any]):
+        sim_ws_queue.put_nowait(envelope)
+
+    sim_dispatcher_task = asyncio.create_task(_sim_ws_dispatcher())
+    sim_bridge.set_broadcaster(on_sim_event, main_loop)
+    sim_bridge.start_background_workers()
 
     def on_network_change(event: dict):
         """Called by the scanner when a network change is detected."""
@@ -115,13 +135,24 @@ async def lifespan(app: FastAPI):
     scanner.add_change_callback(on_network_change)
     scanner_task = asyncio.create_task(scanner.run_loop(interval=8))
 
+    ping_info = sim_bridge.get_ping_info()
+    lan_ip = ping_info.get("lan_ip", "127.0.0.1")
+    lan_ips = ping_info.get("lan_ips", [lan_ip])
+    port = ping_info.get("port", 8000)
+
     logger.info("=" * 60)
     logger.info("Backend ready — all data loaded, network scanner active")
+    logger.info(f"Local API   : http://127.0.0.1:{port} (/sim/* mounted)")
+    for lip in lan_ips:
+        logger.info(f"LAN API     : http://{lip}:{port} (pass --engine http://{lip}:{port} to companions)")
     logger.info("=" * 60)
 
     yield  # Application runs here
 
     # Shutdown
+    sim_bridge.stop_background_workers()
+    sim_bridge.set_broadcaster(None, None)
+    sim_dispatcher_task.cancel()
     scanner.stop()
     scanner_task.cancel()
     logger.info("Backend shutting down...")
@@ -158,6 +189,28 @@ app.add_middleware(
 )
 
 
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(_request: Request, exc: RequestValidationError) -> JSONResponse:
+    safe_errors = []
+    parts = []
+    for err in exc.errors():
+        loc = ".".join(str(x) for x in err.get("loc", ()))
+        msg = str(err.get("msg", "validation error"))
+        parts.append(f"{loc}: {msg}" if loc else msg)
+        safe_errors.append({
+            "loc": list(err.get("loc", ())),
+            "msg": msg,
+            "type": str(err.get("type", "value_error")),
+        })
+    detail = "; ".join(parts) if parts else "Validation error"
+    return JSONResponse(status_code=422, content={"detail": detail, "errors": safe_errors})
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(_request: Request, _exc: Exception) -> JSONResponse:
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
+
+
 # ──────────────────────────────────────────────────────────────────────────
 # REGISTER ROUTERS
 # ──────────────────────────────────────────────────────────────────
@@ -172,6 +225,7 @@ from backend.app.api.explanation import router as explanation_router
 from backend.app.api.recommendations import router as recommendations_router
 from backend.app.api.attack_path import router as attack_path_router
 from backend.app.api.lan import router as lan_router
+from backend.app.routers.sim import router as sim_router
 
 app.include_router(network_router)
 app.include_router(risk_router)
@@ -183,6 +237,7 @@ app.include_router(explanation_router)
 app.include_router(recommendations_router)
 app.include_router(attack_path_router)
 app.include_router(lan_router)
+app.include_router(sim_router)
 
 
 # ──────────────────────────────────────────────────────────────────────────
@@ -197,9 +252,10 @@ async def websocket_network(websocket: WebSocket):
     """
     await ws_manager.connect(websocket)
 
-    # Send initial state immediately
+    # Send initial state immediately (existing full_scan + live simulation snapshot)
     scanner = get_scanner()
     initial_devices = scanner.get_all_devices()
+    sim_state = get_sim_bridge().get_state()
     try:
         await websocket.send_text(json.dumps({
             "type": "full_scan",
@@ -209,16 +265,29 @@ async def websocket_network(websocket: WebSocket):
             "timestamp": None,
             "scan_cycle": scanner._scan_count,
         }))
+        await websocket.send_text(json.dumps({
+            "type": "sim_snapshot",
+            "seq": sim_state["seq"],
+            "ts": sim_state["now"],
+            "state": sim_state,
+        }))
     except Exception:
         pass
 
     try:
         while True:
             # Keep the connection alive by waiting for client messages
-            # (client can send pings or config changes)
             data = await websocket.receive_text()
-            # Echo back acknowledgment
-            await websocket.send_text(json.dumps({"type": "ack", "message": data}))
+            if "request_sim_snapshot" in data:
+                snap = get_sim_bridge().get_state()
+                await websocket.send_text(json.dumps({
+                    "type": "sim_snapshot",
+                    "seq": snap["seq"],
+                    "ts": snap["now"],
+                    "state": snap,
+                }))
+            else:
+                await websocket.send_text(json.dumps({"type": "ack", "message": data}))
     except WebSocketDisconnect:
         ws_manager.disconnect(websocket)
     except Exception:

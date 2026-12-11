@@ -1,0 +1,375 @@
+
+=== FIVE-RUN GATE: ITERATION 1/5 START ===
+
+--- Iter 1/5 [cybershield_sim] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 6 items
+
+cybershield_sim/tests/test_contract.py::test_engine_contract PASSED
+cybershield_sim/tests/test_contract.py::test_target_contract_and_isolation_lifecycle PASSED
+cybershield_sim/tests/test_contract.py::test_target_sse_stream PASSED
+cybershield_sim/tests/test_contract.py::test_attacker_contract_probe_start_409_stop PASSED
+cybershield_sim/tests/test_e2e.py::test_e2e_recon_burst_killchain_and_ratelimit PASSED
+cybershield_sim/tests/test_ui_playwright.py::test_frontend_playwright_smoke_and_screenshots Verified offline Target requests (3 local/data calls)
+Verified offline Attacker requests (8 local/data calls)
+PASSED
+
+======================== 6 passed in 72.14s (0:01:12) =========================
+
+--- Iter 1/5 [main_tests] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 35 items
+
+tests/contract/test_endpoint_contract.py::test_endpoint_status_handshake_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_hit_isolate_restore_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_heartbeat_reconciles_with_offline_engine PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_sse_events_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ping_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_register_and_validation_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ingest_validation_and_state_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_config_containment_verify_and_reset_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_lab_roster_and_planned_eval_hop PASSED
+tests/contract/test_engine_contract.py::test_mock_engine_offline_fixture_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_probe_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_start_conflict_stop_and_state_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_sse_events_contract PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_burst_boundary PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_port_scan_7_vs_8_and_cooldown PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_markov_rows_sum_to_one_and_weighted_random_deterministic PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_multi_stage_sequence PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_risk_integration_boost_and_seam_and_seq_and_sqlite_persistence PASSED
+tests/test_sim_contract_regression.py::test_preexisting_api_regressions PASSED
+tests/test_sim_contract_regression.py::test_sim_api_contract_and_error_handling PASSED
+tests/test_sim_contract_regression.py::test_websocket_monotonic_seq_and_events PASSED
+tests/test_lab_sync_diagnostics.py::test_three_app_preflight_doctor_and_counter_sync PASSED
+tests/test_lab_sync_diagnostics.py::test_wrong_engine_url_connection_doctor_and_counter_separation PASSED
+tests/test_lab_sync_diagnostics.py::test_companion_ui_doctor_sound_and_localstorage_migration PASSED
+tests/test_launcher.py::LauncherLifecycleTests::test_start_stack_readiness_attach_and_clean_stop PASSED
+tests/test_s1_multi_pc_sync.py::test_advertised_ip_selection_with_mocked_routes_and_warnings PASSED
+tests/test_s1_multi_pc_sync.py::test_engine_roster_no_leakage_expiry_and_reachback_unit PASSED
+tests/test_s1_multi_pc_sync.py::test_generator_handshake_refusal_and_optional_udp_announce PASSED
+tests/test_s1_multi_pc_sync.py::test_multi_endpoint_discovery_campaign_sync_and_recovery PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_missing_engine_and_loopback_mismatch_refused PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_wrong_advertise_ip_and_loopback_only_bind PASSED
+tests/test_sim_integration_fault.py::test_three_device_end_to_end_pipeline PASSED
+tests/test_sim_integration_fault.py::test_five_run_recon_detection_latency PASSED
+tests/test_sim_integration_fault.py::test_fault_injection_resilience PASSED
+tests/test_sim_frontend_playwright.py::test_frontend_full_live_lab_flow_and_responsiveness TWO_TAB_CONVERGENCE_S=0.064
+PASSED
+
+============================== warnings summary ===============================
+..\..\..\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1
+  C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 35 passed, 1 warning in 216.61s (0:03:36) ==================
+=== FIVE-RUN GATE: ITERATION 1/5 GREEN (290.8s) ===
+
+=== FIVE-RUN GATE: ITERATION 2/5 START ===
+
+--- Iter 2/5 [cybershield_sim] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 6 items
+
+cybershield_sim/tests/test_contract.py::test_engine_contract PASSED
+cybershield_sim/tests/test_contract.py::test_target_contract_and_isolation_lifecycle PASSED
+cybershield_sim/tests/test_contract.py::test_target_sse_stream PASSED
+cybershield_sim/tests/test_contract.py::test_attacker_contract_probe_start_409_stop PASSED
+cybershield_sim/tests/test_e2e.py::test_e2e_recon_burst_killchain_and_ratelimit PASSED
+cybershield_sim/tests/test_ui_playwright.py::test_frontend_playwright_smoke_and_screenshots Verified offline Target requests (3 local/data calls)
+Verified offline Attacker requests (8 local/data calls)
+PASSED
+
+======================== 6 passed in 72.75s (0:01:12) =========================
+
+--- Iter 2/5 [main_tests] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 35 items
+
+tests/contract/test_endpoint_contract.py::test_endpoint_status_handshake_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_hit_isolate_restore_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_heartbeat_reconciles_with_offline_engine PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_sse_events_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ping_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_register_and_validation_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ingest_validation_and_state_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_config_containment_verify_and_reset_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_lab_roster_and_planned_eval_hop PASSED
+tests/contract/test_engine_contract.py::test_mock_engine_offline_fixture_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_probe_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_start_conflict_stop_and_state_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_sse_events_contract PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_burst_boundary PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_port_scan_7_vs_8_and_cooldown PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_markov_rows_sum_to_one_and_weighted_random_deterministic PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_multi_stage_sequence PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_risk_integration_boost_and_seam_and_seq_and_sqlite_persistence PASSED
+tests/test_sim_contract_regression.py::test_preexisting_api_regressions PASSED
+tests/test_sim_contract_regression.py::test_sim_api_contract_and_error_handling PASSED
+tests/test_sim_contract_regression.py::test_websocket_monotonic_seq_and_events PASSED
+tests/test_lab_sync_diagnostics.py::test_three_app_preflight_doctor_and_counter_sync PASSED
+tests/test_lab_sync_diagnostics.py::test_wrong_engine_url_connection_doctor_and_counter_separation PASSED
+tests/test_lab_sync_diagnostics.py::test_companion_ui_doctor_sound_and_localstorage_migration PASSED
+tests/test_launcher.py::LauncherLifecycleTests::test_start_stack_readiness_attach_and_clean_stop PASSED
+tests/test_s1_multi_pc_sync.py::test_advertised_ip_selection_with_mocked_routes_and_warnings PASSED
+tests/test_s1_multi_pc_sync.py::test_engine_roster_no_leakage_expiry_and_reachback_unit PASSED
+tests/test_s1_multi_pc_sync.py::test_generator_handshake_refusal_and_optional_udp_announce PASSED
+tests/test_s1_multi_pc_sync.py::test_multi_endpoint_discovery_campaign_sync_and_recovery PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_missing_engine_and_loopback_mismatch_refused PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_wrong_advertise_ip_and_loopback_only_bind PASSED
+tests/test_sim_integration_fault.py::test_three_device_end_to_end_pipeline PASSED
+tests/test_sim_integration_fault.py::test_five_run_recon_detection_latency PASSED
+tests/test_sim_integration_fault.py::test_fault_injection_resilience PASSED
+tests/test_sim_frontend_playwright.py::test_frontend_full_live_lab_flow_and_responsiveness TWO_TAB_CONVERGENCE_S=0.095
+PASSED
+
+============================== warnings summary ===============================
+..\..\..\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1
+  C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 35 passed, 1 warning in 217.43s (0:03:37) ==================
+=== FIVE-RUN GATE: ITERATION 2/5 GREEN (292.3s) ===
+
+=== FIVE-RUN GATE: ITERATION 3/5 START ===
+
+--- Iter 3/5 [cybershield_sim] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 6 items
+
+cybershield_sim/tests/test_contract.py::test_engine_contract PASSED
+cybershield_sim/tests/test_contract.py::test_target_contract_and_isolation_lifecycle PASSED
+cybershield_sim/tests/test_contract.py::test_target_sse_stream PASSED
+cybershield_sim/tests/test_contract.py::test_attacker_contract_probe_start_409_stop PASSED
+cybershield_sim/tests/test_e2e.py::test_e2e_recon_burst_killchain_and_ratelimit PASSED
+cybershield_sim/tests/test_ui_playwright.py::test_frontend_playwright_smoke_and_screenshots Verified offline Target requests (3 local/data calls)
+Verified offline Attacker requests (8 local/data calls)
+PASSED
+
+======================== 6 passed in 72.58s (0:01:12) =========================
+
+--- Iter 3/5 [main_tests] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 35 items
+
+tests/contract/test_endpoint_contract.py::test_endpoint_status_handshake_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_hit_isolate_restore_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_heartbeat_reconciles_with_offline_engine PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_sse_events_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ping_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_register_and_validation_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ingest_validation_and_state_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_config_containment_verify_and_reset_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_lab_roster_and_planned_eval_hop PASSED
+tests/contract/test_engine_contract.py::test_mock_engine_offline_fixture_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_probe_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_start_conflict_stop_and_state_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_sse_events_contract PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_burst_boundary PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_port_scan_7_vs_8_and_cooldown PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_markov_rows_sum_to_one_and_weighted_random_deterministic PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_multi_stage_sequence PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_risk_integration_boost_and_seam_and_seq_and_sqlite_persistence PASSED
+tests/test_sim_contract_regression.py::test_preexisting_api_regressions PASSED
+tests/test_sim_contract_regression.py::test_sim_api_contract_and_error_handling PASSED
+tests/test_sim_contract_regression.py::test_websocket_monotonic_seq_and_events PASSED
+tests/test_lab_sync_diagnostics.py::test_three_app_preflight_doctor_and_counter_sync PASSED
+tests/test_lab_sync_diagnostics.py::test_wrong_engine_url_connection_doctor_and_counter_separation PASSED
+tests/test_lab_sync_diagnostics.py::test_companion_ui_doctor_sound_and_localstorage_migration PASSED
+tests/test_launcher.py::LauncherLifecycleTests::test_start_stack_readiness_attach_and_clean_stop PASSED
+tests/test_s1_multi_pc_sync.py::test_advertised_ip_selection_with_mocked_routes_and_warnings PASSED
+tests/test_s1_multi_pc_sync.py::test_engine_roster_no_leakage_expiry_and_reachback_unit PASSED
+tests/test_s1_multi_pc_sync.py::test_generator_handshake_refusal_and_optional_udp_announce PASSED
+tests/test_s1_multi_pc_sync.py::test_multi_endpoint_discovery_campaign_sync_and_recovery PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_missing_engine_and_loopback_mismatch_refused PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_wrong_advertise_ip_and_loopback_only_bind PASSED
+tests/test_sim_integration_fault.py::test_three_device_end_to_end_pipeline PASSED
+tests/test_sim_integration_fault.py::test_five_run_recon_detection_latency PASSED
+tests/test_sim_integration_fault.py::test_fault_injection_resilience PASSED
+tests/test_sim_frontend_playwright.py::test_frontend_full_live_lab_flow_and_responsiveness TWO_TAB_CONVERGENCE_S=0.116
+PASSED
+
+============================== warnings summary ===============================
+..\..\..\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1
+  C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 35 passed, 1 warning in 212.30s (0:03:32) ==================
+=== FIVE-RUN GATE: ITERATION 3/5 GREEN (287.0s) ===
+
+=== FIVE-RUN GATE: ITERATION 4/5 START ===
+
+--- Iter 4/5 [cybershield_sim] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 6 items
+
+cybershield_sim/tests/test_contract.py::test_engine_contract PASSED
+cybershield_sim/tests/test_contract.py::test_target_contract_and_isolation_lifecycle PASSED
+cybershield_sim/tests/test_contract.py::test_target_sse_stream PASSED
+cybershield_sim/tests/test_contract.py::test_attacker_contract_probe_start_409_stop PASSED
+cybershield_sim/tests/test_e2e.py::test_e2e_recon_burst_killchain_and_ratelimit PASSED
+cybershield_sim/tests/test_ui_playwright.py::test_frontend_playwright_smoke_and_screenshots Verified offline Target requests (3 local/data calls)
+Verified offline Attacker requests (8 local/data calls)
+PASSED
+
+======================== 6 passed in 71.77s (0:01:11) =========================
+
+--- Iter 4/5 [main_tests] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 35 items
+
+tests/contract/test_endpoint_contract.py::test_endpoint_status_handshake_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_hit_isolate_restore_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_heartbeat_reconciles_with_offline_engine PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_sse_events_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ping_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_register_and_validation_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ingest_validation_and_state_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_config_containment_verify_and_reset_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_lab_roster_and_planned_eval_hop PASSED
+tests/contract/test_engine_contract.py::test_mock_engine_offline_fixture_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_probe_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_start_conflict_stop_and_state_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_sse_events_contract PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_burst_boundary PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_port_scan_7_vs_8_and_cooldown PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_markov_rows_sum_to_one_and_weighted_random_deterministic PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_multi_stage_sequence PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_risk_integration_boost_and_seam_and_seq_and_sqlite_persistence PASSED
+tests/test_sim_contract_regression.py::test_preexisting_api_regressions PASSED
+tests/test_sim_contract_regression.py::test_sim_api_contract_and_error_handling PASSED
+tests/test_sim_contract_regression.py::test_websocket_monotonic_seq_and_events PASSED
+tests/test_lab_sync_diagnostics.py::test_three_app_preflight_doctor_and_counter_sync PASSED
+tests/test_lab_sync_diagnostics.py::test_wrong_engine_url_connection_doctor_and_counter_separation PASSED
+tests/test_lab_sync_diagnostics.py::test_companion_ui_doctor_sound_and_localstorage_migration PASSED
+tests/test_launcher.py::LauncherLifecycleTests::test_start_stack_readiness_attach_and_clean_stop PASSED
+tests/test_s1_multi_pc_sync.py::test_advertised_ip_selection_with_mocked_routes_and_warnings PASSED
+tests/test_s1_multi_pc_sync.py::test_engine_roster_no_leakage_expiry_and_reachback_unit PASSED
+tests/test_s1_multi_pc_sync.py::test_generator_handshake_refusal_and_optional_udp_announce PASSED
+tests/test_s1_multi_pc_sync.py::test_multi_endpoint_discovery_campaign_sync_and_recovery PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_missing_engine_and_loopback_mismatch_refused PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_wrong_advertise_ip_and_loopback_only_bind PASSED
+tests/test_sim_integration_fault.py::test_three_device_end_to_end_pipeline PASSED
+tests/test_sim_integration_fault.py::test_five_run_recon_detection_latency PASSED
+tests/test_sim_integration_fault.py::test_fault_injection_resilience PASSED
+tests/test_sim_frontend_playwright.py::test_frontend_full_live_lab_flow_and_responsiveness TWO_TAB_CONVERGENCE_S=0.087
+PASSED
+
+============================== warnings summary ===============================
+..\..\..\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1
+  C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 35 passed, 1 warning in 214.47s (0:03:34) ==================
+=== FIVE-RUN GATE: ITERATION 4/5 GREEN (288.3s) ===
+
+=== FIVE-RUN GATE: ITERATION 5/5 START ===
+
+--- Iter 5/5 [cybershield_sim] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 6 items
+
+cybershield_sim/tests/test_contract.py::test_engine_contract PASSED
+cybershield_sim/tests/test_contract.py::test_target_contract_and_isolation_lifecycle PASSED
+cybershield_sim/tests/test_contract.py::test_target_sse_stream PASSED
+cybershield_sim/tests/test_contract.py::test_attacker_contract_probe_start_409_stop PASSED
+cybershield_sim/tests/test_e2e.py::test_e2e_recon_burst_killchain_and_ratelimit PASSED
+cybershield_sim/tests/test_ui_playwright.py::test_frontend_playwright_smoke_and_screenshots Verified offline Target requests (3 local/data calls)
+Verified offline Attacker requests (8 local/data calls)
+PASSED
+
+======================== 6 passed in 73.33s (0:01:13) =========================
+
+--- Iter 5/5 [main_tests] ---
+============================= test session starts =============================
+platform win32 -- Python 3.14.3, pytest-9.1.1, pluggy-1.7.0 -- C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\python.exe
+cachedir: .pytest_cache
+rootdir: C:\EDI\Sem 3\antitry1
+plugins: anyio-4.15.1
+collecting ... collected 35 items
+
+tests/contract/test_endpoint_contract.py::test_endpoint_status_handshake_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_hit_isolate_restore_contract PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_heartbeat_reconciles_with_offline_engine PASSED
+tests/contract/test_endpoint_contract.py::test_endpoint_sse_events_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ping_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_register_and_validation_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_ingest_validation_and_state_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_config_containment_verify_and_reset_contract PASSED
+tests/contract/test_engine_contract.py::test_engine_lab_roster_and_planned_eval_hop PASSED
+tests/contract/test_engine_contract.py::test_mock_engine_offline_fixture_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_probe_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_start_conflict_stop_and_state_contract PASSED
+tests/contract/test_generator_contract.py::test_generator_sse_events_contract PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_burst_boundary PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_detector_port_scan_7_vs_8_and_cooldown PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_markov_rows_sum_to_one_and_weighted_random_deterministic PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_multi_stage_sequence PASSED
+tests/test_sim_unit.py::SimBridgeUnitTests::test_risk_integration_boost_and_seam_and_seq_and_sqlite_persistence PASSED
+tests/test_sim_contract_regression.py::test_preexisting_api_regressions PASSED
+tests/test_sim_contract_regression.py::test_sim_api_contract_and_error_handling PASSED
+tests/test_sim_contract_regression.py::test_websocket_monotonic_seq_and_events PASSED
+tests/test_lab_sync_diagnostics.py::test_three_app_preflight_doctor_and_counter_sync PASSED
+tests/test_lab_sync_diagnostics.py::test_wrong_engine_url_connection_doctor_and_counter_separation PASSED
+tests/test_lab_sync_diagnostics.py::test_companion_ui_doctor_sound_and_localstorage_migration PASSED
+tests/test_launcher.py::LauncherLifecycleTests::test_start_stack_readiness_attach_and_clean_stop PASSED
+tests/test_s1_multi_pc_sync.py::test_advertised_ip_selection_with_mocked_routes_and_warnings PASSED
+tests/test_s1_multi_pc_sync.py::test_engine_roster_no_leakage_expiry_and_reachback_unit PASSED
+tests/test_s1_multi_pc_sync.py::test_generator_handshake_refusal_and_optional_udp_announce PASSED
+tests/test_s1_multi_pc_sync.py::test_multi_endpoint_discovery_campaign_sync_and_recovery PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_missing_engine_and_loopback_mismatch_refused PASSED
+tests/test_s1_multi_pc_sync.py::test_negative_wrong_advertise_ip_and_loopback_only_bind PASSED
+tests/test_sim_integration_fault.py::test_three_device_end_to_end_pipeline PASSED
+tests/test_sim_integration_fault.py::test_five_run_recon_detection_latency PASSED
+tests/test_sim_integration_fault.py::test_fault_injection_resilience PASSED
+tests/test_sim_frontend_playwright.py::test_frontend_full_live_lab_flow_and_responsiveness TWO_TAB_CONVERGENCE_S=0.084
+PASSED
+
+============================== warnings summary ===============================
+..\..\..\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1
+  C:\Users\Rahul Gore\AppData\Local\Python\pythoncore-3.14-64\Lib\site-packages\fastapi\testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+================== 35 passed, 1 warning in 216.07s (0:03:36) ==================
+=== FIVE-RUN GATE: ITERATION 5/5 GREEN (291.4s) ===

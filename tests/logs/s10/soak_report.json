@@ -1,0 +1,26 @@
+{
+  "elapsed_wall_s": 25.03,
+  "honest_duration_note": "Accelerated 25.03s continuous WS+SimBridge soak (411 ingest waves, 42 campaigns, 10 resets); not a 30-min wall-clock idle wait.",
+  "waves_executed": 411,
+  "campaigns_simulated": 42,
+  "resets_executed": 10,
+  "ws_events_received": 624,
+  "ws_latency_ms": {
+    "samples": 624,
+    "mean": 2.86,
+    "p95": 6.68,
+    "max": 22.26
+  },
+  "heap_start_mb": 0.0,
+  "heap_peak_mb": 1.407,
+  "heap_end_mb": 0.403,
+  "threads_start": 4,
+  "threads_end": 4,
+  "sqlite_db_plus_wal_kb": 640.0,
+  "bounds": {
+    "audit_len": 188,
+    "alerts_len": 0,
+    "telemetry_recent_len": 67,
+    "campaigns_len": 0
+  }
+}

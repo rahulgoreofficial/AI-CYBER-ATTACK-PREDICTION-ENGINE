@@ -2,12 +2,14 @@
 # AI Cyber Attack Prediction Engine — Python Dependencies
 # ==============================================================================
 # Install: pip install -r requirements.txt
+# Exact Python 3.14 lockfile (research reproduction): research/environment_freeze.txt
 # Python: 3.10+
 # ==============================================================================
 
 # ---- Core Data ----
-pandas>=2.0.0
-numpy>=1.24.0
+pandas>=2.0.0,<4.0.0
+numpy>=1.24.0,<3.0.0
+scipy>=1.11.0,<2.0.0
 
 # ---- Machine Learning ----
 scikit-learn>=1.3.0
@@ -30,10 +32,12 @@ networkx>=3.1
 # ---- Explainability ----
 shap>=0.43.0
 
-# ---- Backend ----
-fastapi>=0.104.0
-uvicorn[standard]>=0.24.0
-pydantic>=2.5.0
+# ---- Backend & Live Lab HTTP / WebSocket ----
+fastapi>=0.104.0,<1.0.0
+uvicorn[standard]>=0.24.0,<1.0.0
+pydantic>=2.5.0,<3.0.0
+requests>=2.31.0,<3.0.0
+websockets>=12.0,<18.0
 python-dotenv>=1.0.0
 psycopg2-binary>=2.9.9
 asyncpg>=0.29.0
@@ -51,4 +55,12 @@ ipykernel>=6.25.0
 # ---- Utilities ----
 tqdm>=4.66.0
 joblib>=1.3.0
-pyyaml>=6.0.0
+pyyaml>=6.0.0,<7.0.0
+
+# ---- Report Generation (Optional) ----
+reportlab>=4.0.0,<6.0.0
+
+# ---- Testing & Browser Verification (Dev / QA) ----
+pytest>=8.0.0,<10.0.0
+httpx>=0.27.0,<1.0.0
+playwright>=1.45.0,<2.0.0

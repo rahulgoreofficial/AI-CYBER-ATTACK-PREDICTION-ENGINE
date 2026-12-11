@@ -47,16 +47,19 @@ export default function ExplanationPanel({ explanation, selectedDevice }) {
       <div className="cyber-card__header">
         <div className="cyber-card__title">
           <span className="cyber-card__title-icon">◐</span>
-          SHAP Explanation
+          {explanation?.explanation_type === 'rule_based' ? 'Rule-Based Factor Breakdown' : 'SHAP Explanation'}
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
           <span className="cyber-card__badge" style={{
-            background: 'rgba(124, 58, 237, 0.15)',
-            color: 'var(--accent-pink)',
-            border: '1px solid rgba(124, 58, 237, 0.3)',
+            background: explanation?.explanation_type === 'rule_based' ? 'rgba(255, 176, 32, 0.16)' : 'rgba(124, 58, 237, 0.15)',
+            color: explanation?.explanation_type === 'rule_based' ? '#ffd479' : 'var(--accent-pink)',
+            border: `1px solid ${explanation?.explanation_type === 'rule_based' ? 'rgba(255, 176, 32, 0.4)' : 'rgba(124, 58, 237, 0.3)'}`,
             fontSize: '0.62rem',
           }}>
-            ⚡ Live Tree SHAP
+            {explanation?.explanation_type === 'rule_based' ? 'rule-based' : 'SHAP (TreeExplainer)'}
+          </span>
+          <span style={{ fontSize: '0.62rem', color: 'var(--text-muted)' }}>
+            estimate, not a guarantee
           </span>
           <span className="font-mono" style={{
             fontSize: '0.72rem',
@@ -173,7 +176,7 @@ export default function ExplanationPanel({ explanation, selectedDevice }) {
                   color: 'var(--text-secondary)',
                   border: '1px solid var(--border-subtle)',
                 }}
-                title={`Mean |SHAP|: ${g.mean_abs_shap.toFixed(4)}`}
+                title={`Mean |SHAP|: ${(g.mean_abs_shap ?? g.importance ?? 0).toFixed(4)}`}
               >
                 #{g.rank} {formatFeatureName(g.feature)}
               </span>

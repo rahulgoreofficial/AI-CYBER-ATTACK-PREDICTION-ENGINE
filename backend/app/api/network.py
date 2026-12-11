@@ -17,12 +17,16 @@ router = APIRouter(prefix="/api", tags=["Network"])
 @router.get("/network", response_model=NetworkResponse)
 async def get_network(
     window_id: Optional[int] = Query(None, description="Time window ID for risk overlay"),
-    source: Optional[str] = Query("lan", description="'lan' for real physical network devices, 'campus' for 21-node benchmark"),
+    source: Optional[str] = Query("lan", description="'lan', 'campus', or 'sim' for live simulation lab"),
 ):
     """
     Get network topology with risk overlays.
-    Defaults to 'lan' (real connected devices on local Wi-Fi/LAN), or 'campus' (benchmark model).
+    Defaults to 'lan' (real connected devices on local Wi-Fi/LAN), 'campus', or 'sim'.
     """
+    if source == "sim":
+        from backend.app.services.sim_bridge import get_sim_bridge
+        return get_sim_bridge().get_lab_network_topology()
+
     if source == "lan":
         from backend.app.services.lan_service import get_lan_network_topology
         return get_lan_network_topology()

@@ -1,0 +1,52 @@
+{
+  "generator_version": "1.0.0",
+  "schema_version": "2.0",
+  "provenance": "lab_generated",
+  "seed": 20260410,
+  "config_hash": "b87f673dff658c21",
+  "generated_at_utc": "2026-04-10T00:00:00+00:00",
+  "num_campaigns": 5000,
+  "num_topologies": 48,
+  "num_events": 111136,
+  "node_count_range": [
+    8,
+    60
+  ],
+  "topology_families": [
+    "barabasi_albert",
+    "erdos_renyi",
+    "small_world",
+    "tiered_enterprise"
+  ],
+  "policy_families": [
+    "crit_seeking",
+    "mixture",
+    "proximity_first",
+    "uniform_random",
+    "vuln_greedy"
+  ],
+  "splits_counts": {
+    "chronological": {
+      "train": 3500,
+      "val": 750,
+      "test": 750
+    },
+    "unseen_topologies": {
+      "train": 3570,
+      "val": 699,
+      "test": 731
+    },
+    "unseen_policies": {
+      "train": 3525,
+      "val": 755,
+      "test": 720
+    }
+  },
+  "ceilings_summary": {
+    "overall_bayes_top1": 0.52853,
+    "overall_bayes_top3": 0.86442,
+    "predictable_bayes_top1": 0.56393,
+    "uniform_random_top1": 0.32019,
+    "uniform_random_chance_top1": 0.33233
+  }
+}

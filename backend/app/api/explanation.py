@@ -18,15 +18,17 @@ router = APIRouter(prefix="/api", tags=["Explanations"])
 async def get_explanation(
     device_id: str = Path(..., description="Device ID, e.g. WEB-SERVER-01"),
     window_id: Optional[int] = Query(None, description="Specific window ID (default: all)"),
+    source: Optional[str] = Query(None, description="Optional source hint ('lan', 'campus', 'sim')"),
 ):
     """
-    Get SHAP-based prediction explanation for a device.
-
-    Returns the top contributing features (with SHAP values, direction,
-    and contribution percentage) for the specified device. Also includes
-    global feature importance rankings.
+    Get SHAP-based or rule-based prediction explanation for a device.
     """
     store = get_data_store()
+    from backend.app.services.sim_bridge import get_sim_bridge
+    bridge = get_sim_bridge()
+
+    if source == "sim" or (bridge.has_device(device_id) and device_id not in store.device_map):
+        return bridge.get_lab_explanation(device_id)
 
     # Check if this is a real physical LAN device
     if any(k in device_id for k in ["192.168", "HOST", "LAN", "Router", "Gateway", "Phone", "Smart", "Peer", "Client"]) or device_id not in store.device_map:
